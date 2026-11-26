@@ -2,9 +2,7 @@
 tests/test_security.py – Security-specific tests (tamper, token manipulation, etc.)
 """
 import pytest
-import json
 import base64
-import time
 
 
 def _register_login(client, username, email, password):
@@ -66,48 +64,40 @@ def test_tampered_jwt_rejected(client):
     assert res.status_code == 422
 
 
-def test_csr_wrong_username_rejected(client):
-    """CSR challenge with username not matching authenticated user should fail."""
-    from cryptography.hazmat.primitives.asymmetric import rsa, padding as asym_padding
+def test_csr_challenge_bound_to_authenticated_user(client):
+    """A challenge minted for one account cannot be redeemed by another."""
+    from cryptography.hazmat.primitives.asymmetric import rsa, padding
     from cryptography.hazmat.primitives import hashes, serialization
-    import json
 
-    token_a, uid_a = _register_login(client, "csrwrong_a", "csrwronga@test.com", "testpass999")
-
-    sig_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    enc_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-    sig_spki = base64.b64encode(sig_key.public_key().public_bytes(
+    token_a, _ = _register_login(
+        client, "csrwrong_a", "csrwronga@test.com", "testpass999"
+    )
+    token_b, _ = _register_login(
+        client, "csrwrong_b", "csrwrongb@test.com", "testpass999"
+    )
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    spki = base64.b64encode(key.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )).decode()
-    enc_spki = base64.b64encode(enc_key.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )).decode()
-
-    # Challenge claims to be a different user
-    challenge = json.dumps({
-        "username": "completely_different_user",
+    challenge_response = client.post("/api/pki/csr/challenge", json={
         "cert_type": "signing",
-        "sig_spki": sig_spki,
-        "enc_spki": enc_spki,
-        "ts": int(time.time() * 1000),
-    })
-    sig_bytes = sig_key.sign(
-        challenge.encode(), asym_padding.PSS(
-            mgf=asym_padding.MGF1(hashes.SHA256()), salt_length=32
-        ), hashes.SHA256()
+        "spki_b64": spki,
+    }, headers=_hdr(token_a)).get_json()
+    challenge = base64.b64decode(challenge_response["challenge"])
+    signature = key.sign(
+        challenge,
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
     )
 
     res = client.post("/api/pki/csr", json={
         "cert_type": "signing",
-        "spki_b64": sig_spki,
-        "challenge": challenge,
-        "challenge_signature": base64.b64encode(sig_bytes).decode(),
-        "sig_spki": sig_spki,
-        "enc_spki": enc_spki,
-    }, headers=_hdr(token_a))
-
-    assert res.status_code == 400  # username mismatch in challenge
+        "spki_b64": spki,
+        "challenge_token": challenge_response["challenge_token"],
+        "challenge_response": base64.b64encode(challenge).decode(),
+        "challenge_signature": base64.b64encode(signature).decode(),
+    }, headers=_hdr(token_b))
+    assert res.status_code == 400
 
 
 def test_csr_bad_signature_rejected(client):
@@ -121,31 +111,27 @@ def test_csr_bad_signature_rejected(client):
     spki = base64.b64encode(key.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )).decode()
-
-    challenge = json.dumps({
-        "username": "csrbadsig",
+    challenge_response = client.post("/api/pki/csr/challenge", json={
         "cert_type": "signing",
-        "sig_spki": spki,
-        "enc_spki": spki,
-        "ts": int(time.time() * 1000),
-    })
+        "spki_b64": spki,
+    }, headers=_hdr(token_a)).get_json()
 
     res = client.post("/api/pki/csr", json={
         "cert_type": "signing",
         "spki_b64": spki,
-        "challenge": challenge,
+        "challenge_token": challenge_response["challenge_token"],
+        "challenge_response": challenge_response["challenge"],
         "challenge_signature": base64.b64encode(b"invalidsignature!!").decode(),
-        "sig_spki": spki,
-        "enc_spki": spki,
     }, headers=_hdr(token_a))
 
     assert res.status_code == 400
 
 
-def test_plaintext_not_stored(client):
+def test_plaintext_not_stored(client, certificate_factory):
     """Verify the message endpoint returns ciphertext, not plaintext."""
     token_a, uid_a = _register_login(client, "plain_a", "plaina@test.com", "testpass999")
     token_b, uid_b = _register_login(client, "plain_b", "plainb@test.com", "testpass999")
+    _, cert_id, _ = certificate_factory("plain_a", uid_a, "signing")
 
     conv = client.post("/api/conversations",
                        json={"other_user_id": uid_b}, headers=_hdr(token_a)).get_json()
@@ -157,6 +143,8 @@ def test_plaintext_not_stored(client):
         "nonce": "bm9uY2U=",
         "encrypted_aes_key": "a2V5",
         "signature": "c2ln",
+        "sender_certificate_id": cert_id,
+        "timestamp": "2026-01-01T12:00:00.000Z",
     }, headers=_hdr(token_a))
 
     msgs = client.get(f"/api/conversations/{cid}/messages", headers=_hdr(token_b)).get_json()

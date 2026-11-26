@@ -1,26 +1,14 @@
 """
 app/pages/__init__.py – page-level routes serving HTML templates
 """
-from flask import Blueprint, render_template, redirect, url_for
+from flask import Blueprint, current_app, send_from_directory
 
 pages_bp = Blueprint("pages", __name__)
 
 
 @pages_bp.route("/")
-def index():
-    return redirect(url_for("pages.login"))
-
-
 @pages_bp.route("/login")
-def login():
-    return render_template("login.html")
-
-
 @pages_bp.route("/register")
-def register():
-    return render_template("register.html")
-
-
 @pages_bp.route("/chat")
-def chat():
-    return render_template("chat.html")
+def index():
+    return send_from_directory(current_app.static_folder, "dist/index.html")

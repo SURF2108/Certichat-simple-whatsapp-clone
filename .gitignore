@@ -20,3 +20,6 @@ instance/
 *.egg-info/
 dist/
 build/
+node_modules/
+!app/static/dist/
+!app/static/dist/**

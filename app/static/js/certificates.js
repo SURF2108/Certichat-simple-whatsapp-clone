@@ -1,15 +1,10 @@
 /**
  * certificates.js – Certificate management UI helpers.
  *
- * Uses a simplified "SPKI-based CSR substitute" approach:
- *   Since pkijs CSR generation in-browser requires heavy ASN.1 libraries,
- *   we send the public key (SPKI, base64) and let the Python CA build the CSR
- *   internally using the cryptography library. The user signs a challenge with
- *   their private key to prove key possession, fulfilling the proof-of-possession
- *   requirement of a true PKCS#10 CSR.
+ * Uses an SPKI request with a short-lived, key-specific proof-of-possession
+ * challenge. A conventional PKCS#10 CSR can also be submitted by API clients.
  *
- * NOTE: In a production PKI the client would generate a proper PKCS#10 CSR.
- * This design is documented as a semester-project simplification.
+ * The CA binds the exact submitted SPKI to the authenticated account.
  */
 
 "use strict";
@@ -51,27 +46,38 @@ async function requestCertificate(certType) {
 
   const spkiB64 = await CC.exportPublicKeyB64(pubKey);
 
-  // Proof-of-possession: sign a challenge with the respective private key.
-  // For the encryption key (RSA-OAEP) we can't sign; we sign with the signing key instead,
-  // over a payload that includes both spki values so the CA can correlate them.
-  const sigPubSpki = await CC.exportPublicKeyB64(CC.keys.sigPub);
-  const encPubSpki = await CC.exportPublicKeyB64(CC.keys.encPub);
-
-  const challenge = JSON.stringify({
-    username: sessionStorage.getItem("cc_username"),
-    cert_type: certType,
-    enc_spki: encPubSpki,
-    sig_spki: sigPubSpki,
-    ts: Date.now(),
+  const challengeResponse = await fetch("/api/pki/csr/challenge", {
+    method: "POST",
+    headers: authH(),
+    body: JSON.stringify({ cert_type: certType, spki_b64: spkiB64 }),
   });
-
-  // Sign the challenge with the signing private key
-  const sigBuf = await crypto.subtle.sign(
-    { name: "RSA-PSS", saltLength: 32 },
-    CC.keys.sigPriv,
-    new TextEncoder().encode(challenge)
+  if (!challengeResponse.ok) {
+    const err = await challengeResponse.json();
+    throw new Error(err.error || "Could not create certificate challenge");
+  }
+  const challengeData = await challengeResponse.json();
+  const challengeBytes = Uint8Array.from(
+    atob(challengeData.challenge),
+    character => character.charCodeAt(0)
   );
-  const challengeSig = btoa(String.fromCharCode(...new Uint8Array(sigBuf)));
+  let proofBytes;
+  let challengeSignature = "";
+
+  if (certType === "encryption") {
+    proofBytes = new Uint8Array(await crypto.subtle.decrypt(
+      { name: "RSA-OAEP" },
+      privKey,
+      challengeBytes
+    ));
+  } else {
+    proofBytes = challengeBytes;
+    const signature = await crypto.subtle.sign(
+      { name: "RSA-PSS", saltLength: 32 },
+      privKey,
+      proofBytes
+    );
+    challengeSignature = btoa(String.fromCharCode(...new Uint8Array(signature)));
+  }
 
   const res = await fetch("/api/pki/csr", {
     method: "POST",
@@ -79,10 +85,9 @@ async function requestCertificate(certType) {
     body: JSON.stringify({
       cert_type: certType,
       spki_b64: spkiB64,
-      challenge,
-      challenge_signature: challengeSig,
-      sig_spki: sigPubSpki,
-      enc_spki: encPubSpki,
+      challenge_token: challengeData.challenge_token,
+      challenge_response: btoa(String.fromCharCode(...proofBytes)),
+      challenge_signature: challengeSignature,
     }),
   });
 
@@ -100,7 +105,7 @@ CCCerts.requestCertificate = requestCertificate;
 async function fetchUserCertificates(userId, certType) {
   const url = `/api/pki/certificates/${userId}` + (certType ? `?type=${certType}` : "");
   const res = await fetch(url, { headers: authH() });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error("Could not retrieve certificates");
   return res.json();
 }
 
@@ -108,13 +113,17 @@ CCCerts.fetchUserCertificates = fetchUserCertificates;
 
 // ── Validate a certificate (via server endpoint) ─────────────────────────────
 
-async function validateCertificateForUser(certPem, username) {
+async function validateCertificateForUser(certPem, username, certType) {
   const res = await fetch("/api/pki/validate", {
     method: "POST",
     headers: authH(),
-    body: JSON.stringify({ certificate_pem: certPem, username }),
+    body: JSON.stringify({ certificate_pem: certPem, username, cert_type: certType }),
   });
-  return res.json(); // { valid: bool, reason: string }
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.reason || err.error || "Certificate validation failed");
+  }
+  return res.json();
 }
 
 CCCerts.validateCertificateForUser = validateCertificateForUser;

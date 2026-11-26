@@ -1,6 +1,7 @@
 .venv/
 venv/
 env/
+node_modules/
 __pycache__/
 *.pyc
 *.pyo
@@ -8,4 +9,13 @@ __pycache__/
 .gitignore
 .pytest_cache/
 tests/
-.env
+.env*
+!.env.example
+ca_private/
+instance/
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+app/static/dist/

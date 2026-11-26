@@ -16,10 +16,20 @@ def create_app(config_class=Config) -> Flask:
     app.config.from_object(config_class)
 
     # Extensions
-    from app.models.user import db
+    from app.models.user import db, User
     db.init_app(app)
 
     jwt = JWTManager(app)
+
+    @jwt.token_in_blocklist_loader
+    def is_user_inactive(jwt_header, jwt_payload):
+        try:
+            user_id = int(jwt_payload["sub"])
+        except (KeyError, TypeError, ValueError):
+            return True
+        user = db.session.get(User, user_id)
+        return user is None or user.account_status != "active"
+
     socketio.init_app(app)
 
     # Blueprints

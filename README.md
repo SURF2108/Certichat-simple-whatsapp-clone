@@ -24,6 +24,22 @@
 
 ---
 
+## Message verification flow
+
+Each message is encrypted in the browser with a fresh AES-256-GCM key,
+the key is wrapped to the recipient's certified RSA-OAEP key, and the
+sender signs the message envelope (including its timestamp and signing
+certificate ID). The recipient validates the sender's issued
+signing certificate and signature before attempting decryption; a failed
+check is displayed as rejected and its plaintext is never shown.
+
+Certificate requests use a short-lived, key-bound proof-of-possession
+challenge. Encryption keys prove possession by decrypting a CA-generated
+challenge, while signing keys sign their challenge with RSA-PSS. A
+traditional PKCS#10 CSR is also accepted by the API.
+
+---
+
 ## Architecture
 
 ```
@@ -48,6 +64,7 @@ Browser A                        Flask Server                  Browser B
 ### 1. Prerequisites
 
 - Python 3.11+
+- Node.js 20.19+ (for the Vite frontend build)
 - A virtual environment (recommended)
 
 ### 2. Setup
@@ -62,6 +79,12 @@ py -m venv .venv
 
 # Install dependencies
 pip install -r requirements.txt
+
+# Install and build the React frontend
+cd frontend
+npm ci
+npm run build
+cd ..
 
 # Copy the example env file
 copy .env.example .env
@@ -80,6 +103,16 @@ On first run `run.py` automatically:
 - Creates the SQLite database schema
 
 Then opens at **http://127.0.0.1:5000**
+
+The UI is a React SPA built with Vite. Its production bundle is served by
+Flask at `/`, `/login`, `/register`, `/chat`, and `/admin/`; the REST and
+Socket.IO services remain in the Flask backend. Rebuild the frontend after
+changing files under `frontend/`.
+
+For frontend development, leave Flask running on port 5000 and run
+`npm run dev` from `frontend/`. Open the Vite URL (normally
+`http://127.0.0.1:5173`); API, static helper, and Socket.IO requests are
+proxied to Flask.
 
 ### 4. Test
 
@@ -104,43 +137,10 @@ pytest tests/ -v
 
 ## Deployment
 
-CertiChat includes production configurations for Docker, Docker Compose, and PaaS platforms (Render, Railway, Heroku).
-
-### Option A: Docker Compose (Recommended)
-
-One-command setup that automatically builds the container and creates persistent storage volumes for the SQLite database and CA keys:
-
-```bash
-docker compose up -d --build
-```
-
-Access the app at `http://localhost:5000`.
-
-### Option B: Docker Container
-
-```bash
-# Build the image
-docker build -t certichat .
-
-# Run with persistent volume for keys & database
-docker run -d -p 5000:5000 \
-  -v certichat_data:/app/instance \
-  -v certichat_keys:/app/ca_private \
-  -e SECRET_KEY="your-production-secret-key" \
-  --name certichat certichat
-```
-
-### Option C: PaaS Platforms (Render / Railway / Heroku)
-
-The repository includes a `Procfile` and `wsgi.py` entrypoint pre-configured with **Gunicorn** and multi-threading:
-
-1. Push your repository to GitHub.
-2. In your cloud provider (Render, Railway, etc.), select **New Web Service** and connect the repository.
-3. The platform will automatically detect Python, install dependencies via `requirements.txt`, and use the `Procfile`:
-   ```bash
-   web: gunicorn --worker-class gthread -w 1 --threads 100 -b 0.0.0.0:$PORT wsgi:app
-   ```
-4. Configure persistent disk mounts for `/app/instance` and `/app/ca_private` if supported to preserve the database and CA root keys across redeploys.
+Read [deploy.md](./deploy.md) before deploying. It contains the current build
+and startup commands, required secrets, persistent storage requirements,
+security blockers, verification steps, and backup guidance. No deployment has
+been performed.
 
 ---
 
@@ -161,6 +161,9 @@ The repository includes a `Procfile` and `wsgi.py` entrypoint pre-configured wit
 ```
 certichat/
 ├── run.py                   # Entry point & bootstrap
+├── frontend/                # React + Vite single-page application
+│   ├── src/                 # React screens and API client
+│   └── package.json         # Frontend dependencies and build scripts
 ├── app/
 │   ├── __init__.py          # Application factory
 │   ├── config.py            # Configuration
@@ -169,15 +172,15 @@ certichat/
 │   ├── pki/                 # CA, CSR, validation, revocation
 │   ├── messaging/           # Conversations, messages, Socket.IO
 │   ├── admin/               # Admin dashboard
-│   ├── pages/               # HTML page routes
+│   ├── pages/               # Routes serving the React SPA bundle
 │   ├── models/              # SQLAlchemy models
-│   ├── templates/           # Jinja2 HTML templates
 │   └── static/
+│       ├── dist/            # Vite production output (served by Flask)
 │       ├── css/style.css
 │       └── js/
 │           ├── crypto.js        # Web Crypto API helpers
 │           ├── certificates.js  # Certificate management
-│           └── chat.js          # Main chat application
+│           └── socket.io.min.js # Socket.IO browser client
 ├── ca_private/              # CA & JWT keys (NEVER commit)
 ├── instance/                # SQLite database
 ├── tests/                   # Pytest test suite
@@ -212,6 +215,7 @@ certichat/
 | GET | `/api/users` | JWT | Search users |
 | GET | `/api/users/<id>` | JWT | Get user profile |
 | GET | `/api/pki/ca-cert` | — | Download CA certificate |
+| POST | `/api/pki/csr/challenge` | JWT | Create a key-bound proof-of-possession challenge |
 | POST | `/api/pki/csr` | JWT | Submit certificate request |
 | GET | `/api/pki/certificates/<user_id>` | JWT | Get user's certificates |
 | GET | `/api/pki/certificates/<id>/status` | — | Check certificate status |

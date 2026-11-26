@@ -4,7 +4,7 @@ app/messaging/socket_events.py – Socket.IO event handlers
 from flask_socketio import join_room, leave_room, emit
 from flask_jwt_extended import decode_token
 from app import socketio
-from app.models.user import Conversation, ConversationMember
+from app.models.user import db, Conversation, ConversationMember, User
 
 
 @socketio.on("join")
@@ -15,6 +15,11 @@ def on_join(data):
         decoded = decode_token(token)
         uid = int(decoded["sub"])
     except Exception:
+        emit("error", {"message": "Unauthorized"})
+        return
+
+    user = db.session.get(User, uid)
+    if not user or user.account_status != "active":
         emit("error", {"message": "Unauthorized"})
         return
 

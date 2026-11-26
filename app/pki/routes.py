@@ -1,11 +1,25 @@
 """
 app/pki/routes.py – CSR submission, certificate retrieval, revocation, CRL
 """
+import base64
+import hashlib
+import hmac
+import secrets
+from datetime import timedelta
+
 from flask import Blueprint, request, jsonify, current_app, Response
-from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
+from flask_jwt_extended import (
+    create_access_token,
+    decode_token,
+    jwt_required,
+    get_jwt_identity,
+    get_jwt,
+)
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from app.models.user import db, User, Certificate, RevokedCertificate, AuditEvent
 from app.pki.ca import issue_certificate, get_ca_cert_pem, build_crl_pem
@@ -45,14 +59,60 @@ def crl():
 
 # ── CSR submission ───────────────────────────────────────────────────────────
 
+@pki_bp.route("/csr/challenge", methods=["POST"])
+@jwt_required()
+def create_csr_challenge():
+    """Create a short-lived proof-of-possession challenge for an SPKI request."""
+    data = request.get_json(silent=True) or {}
+    cert_type = (data.get("cert_type") or "").strip().lower()
+    spki_b64 = data.get("spki_b64", "")
+    if cert_type not in ("encryption", "signing") or not spki_b64:
+        return jsonify(error="cert_type and spki_b64 are required"), 400
+
+    try:
+        spki_der = base64.b64decode(spki_b64, validate=True)
+        public_key = serialization.load_der_public_key(spki_der)
+    except Exception:
+        return jsonify(error="Invalid public key"), 400
+    if not isinstance(public_key, RSAPublicKey) or public_key.key_size < 2048:
+        return jsonify(error="A 2048-bit or stronger RSA public key is required"), 400
+
+    challenge = secrets.token_bytes(32)
+    challenge_token = create_access_token(
+        identity=get_jwt_identity(),
+        expires_delta=timedelta(minutes=5),
+        additional_claims={
+            "purpose": "csr-pop",
+            "cert_type": cert_type,
+            "spki_sha256": hashlib.sha256(spki_der).hexdigest(),
+            "challenge_sha256": hashlib.sha256(challenge).hexdigest(),
+        },
+    )
+
+    if cert_type == "encryption":
+        challenge_value = public_key.encrypt(
+            challenge,
+            asym_padding.OAEP(
+                mgf=asym_padding.MGF1(hashes.SHA256()),
+                algorithm=hashes.SHA256(),
+                label=None,
+            ),
+        )
+    else:
+        challenge_value = challenge
+
+    return jsonify(
+        challenge_token=challenge_token,
+        challenge=base64.b64encode(challenge_value).decode("ascii"),
+    ), 200
+
+
 @pki_bp.route("/csr", methods=["POST"])
 @jwt_required()
 def submit_csr():
     """
-    Accept either:
-      (a) a traditional PKCS#10 CSR PEM via `csr_pem`, OR
-      (b) an SPKI-based "simplified CSR" via `spki_b64` + `challenge` + `challenge_signature` + `sig_spki`
-          (semester-project simplification when the client lacks pkijs).
+    Accept either a signed PKCS#10 CSR or an SPKI plus a short-lived,
+    key-specific proof-of-possession challenge.
     """
     uid = int(get_jwt_identity())
     user = User.query.get_or_404(uid)
@@ -82,83 +142,61 @@ def submit_csr():
             return jsonify(error=f"CSR CN '{cn}' does not match account '{user.username}'"), 403
 
         public_key = csr.public_key()
+        if not isinstance(public_key, RSAPublicKey) or public_key.key_size < 2048:
+            return jsonify(error="A 2048-bit or stronger RSA public key is required"), 400
 
     # ── Mode (b): SPKI + proof-of-possession ───────────────────────────────
     else:
-        import base64
-        from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
-        from cryptography.hazmat.primitives import hashes as h_mod
-        from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
         from cryptography.hazmat.primitives.serialization import load_der_public_key
 
         spki_b64 = data.get("spki_b64", "")
-        challenge = data.get("challenge", "")
+        challenge_token = data.get("challenge_token", "")
+        challenge_response_b64 = data.get("challenge_response", "")
         challenge_sig_b64 = data.get("challenge_signature", "")
-        sig_spki_b64 = data.get("sig_spki", "")
-
-        if not spki_b64 or not challenge or not challenge_sig_b64 or not sig_spki_b64:
-            return jsonify(error="Provide csr_pem OR (spki_b64, challenge, challenge_signature, sig_spki)"), 400
-
-        # Verify challenge is recent and matches username
-        import json as _json
-        try:
-            challenge_data = _json.loads(challenge)
-            assert challenge_data["username"] == user.username
-            assert challenge_data["cert_type"] == cert_type
-            ts = challenge_data.get("ts", 0)
-            import time
-            if abs(time.time() * 1000 - ts) > 5 * 60 * 1000:
-                return jsonify(error="Challenge timestamp too old"), 400
-        except (ValueError, KeyError, AssertionError) as e:
-            return jsonify(error=f"Invalid challenge: {e}"), 400
-
-        # Load the signing SPKI to verify the proof-of-possession signature
-        try:
-            sig_spki_der = base64.b64decode(sig_spki_b64)
-            sig_public_key = load_der_public_key(sig_spki_der)
-        except Exception as e:
-            return jsonify(error=f"Invalid sig_spki: {e}"), 400
+        if not spki_b64 or not challenge_token or not challenge_response_b64:
+            return jsonify(error="Provide csr_pem OR (spki_b64, challenge_token, challenge_response)"), 400
 
         try:
-            sig_bytes = base64.b64decode(challenge_sig_b64)
-            sig_public_key.verify(
-                sig_bytes,
-                challenge.encode("utf-8"),
-                asym_padding.PSS(
-                    mgf=asym_padding.MGF1(h_mod.SHA256()),
-                    salt_length=32,
-                ),
-                h_mod.SHA256(),
-            )
-        except Exception:
-            return jsonify(error="Proof-of-possession signature verification failed"), 400
-
-        # Load the requested public key
-        try:
-            spki_der = base64.b64decode(spki_b64)
+            spki_der = base64.b64decode(spki_b64, validate=True)
             public_key = load_der_public_key(spki_der)
-        except Exception as e:
-            return jsonify(error=f"Invalid spki_b64: {e}"), 400
-
-        # Build a synthetic CSR from the public key (CA will sign this)
-        from cryptography.x509.oid import NameOID as _NameOID
-        from cryptography.hazmat.primitives import hashes as _hashes
-        csr = (
-            x509.CertificateSigningRequestBuilder()
-            .subject_name(x509.Name([
-                x509.NameAttribute(_NameOID.COMMON_NAME, user.username),
-                x509.NameAttribute(_NameOID.ORGANIZATION_NAME, "CertiChat"),
-            ]))
-            .sign(
-                # We need a private key to sign the synthetic CSR; use a throw-away key
-                # since the proof-of-possession was already verified above.
-                _make_ephemeral_rsa_key(),
-                _hashes.SHA256(),
+            challenge_response = base64.b64decode(
+                challenge_response_b64, validate=True
             )
-        )
-        # Override the CSR public key by patching public_key reference used in issue_certificate
-        # We pass the real public key directly to our modified issue_certificate call below.
-        # (We bypass the csr entirely for the key)
+            claims = decode_token(challenge_token)
+        except Exception:
+            return jsonify(error="Invalid public key or proof-of-possession challenge"), 400
+        if not isinstance(public_key, RSAPublicKey) or public_key.key_size < 2048:
+            return jsonify(error="A 2048-bit or stronger RSA public key is required"), 400
+
+        if (
+            claims.get("purpose") != "csr-pop"
+            or claims.get("sub") != str(uid)
+            or claims.get("cert_type") != cert_type
+            or not hmac.compare_digest(
+                claims.get("spki_sha256", ""),
+                hashlib.sha256(spki_der).hexdigest(),
+            )
+            or not hmac.compare_digest(
+                claims.get("challenge_sha256", ""),
+                hashlib.sha256(challenge_response).hexdigest(),
+            )
+        ):
+            return jsonify(error="Proof-of-possession challenge is invalid or expired"), 400
+
+        if cert_type == "signing":
+            try:
+                sig_bytes = base64.b64decode(challenge_sig_b64, validate=True)
+                public_key.verify(
+                    sig_bytes,
+                    challenge_response,
+                    asym_padding.PSS(
+                        mgf=asym_padding.MGF1(hashes.SHA256()),
+                        salt_length=32,
+                    ),
+                    hashes.SHA256(),
+                )
+            except Exception:
+                return jsonify(error="Proof-of-possession signature verification failed"), 400
 
     # ── Revoke existing cert of same type ───────────────────────────────────
     existing = Certificate.query.filter_by(
@@ -212,11 +250,6 @@ def submit_csr():
         serial_number=serial_hex,
         expires_at=expires_at.isoformat(),
     ), 201
-
-
-def _make_ephemeral_rsa_key():
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
 def _issue_certificate_from_key(public_key, cert_type, username, validity_days,
@@ -334,19 +367,36 @@ def revoke_certificate(cert_id):
 def validate_cert():
     data = request.get_json(silent=True) or {}
     cert_pem = data.get("certificate_pem", "")
-    expected_username = data.get("username")
+    cert_type = data.get("cert_type", "")
+    if cert_type not in ("encryption", "signing"):
+        return jsonify(valid=False, reason="cert_type must be 'encryption' or 'signing'"), 400
 
     ca_pem = get_ca_cert_pem(current_app.config["CA_CERTIFICATE_PATH"])
-    result = validate_certificate(cert_pem, ca_pem, expected_username)
+    parsed = None
+    try:
+        parsed = x509.load_pem_x509_certificate(cert_pem.encode())
+    except Exception:
+        return jsonify(valid=False, reason="Invalid certificate"), 200
+    serial_hex = format(parsed.serial_number, "x")
+    db_cert = Certificate.query.filter_by(serial_number=serial_hex).first()
+    if not db_cert or db_cert.status != "valid" or db_cert.certificate_type != cert_type:
+        return jsonify(valid=False, reason="Certificate is unknown, revoked, or not valid for this purpose"), 200
+    if cert_pem.strip() != db_cert.certificate_pem.strip():
+        return jsonify(valid=False, reason="Certificate does not match the issued record"), 200
+
+    owner = User.query.get_or_404(db_cert.user_id)
+    requested_username = data.get("username")
+    if requested_username and requested_username != owner.username:
+        return jsonify(valid=False, reason="Certificate owner does not match the requested user"), 200
+
+    result = validate_certificate(
+        cert_pem,
+        ca_pem,
+        expected_username=owner.username,
+        expected_cert_type=cert_type,
+    )
 
     if not result["valid"]:
         return jsonify(valid=False, reason=result["reason"]), 200
-
-    # Also check revocation in DB
-    if result["cert"]:
-        serial_hex = format(result["cert"].serial_number, "x")
-        db_cert = Certificate.query.filter_by(serial_number=serial_hex).first()
-        if db_cert and db_cert.status == "revoked":
-            return jsonify(valid=False, reason="Certificate has been revoked"), 200
 
     return jsonify(valid=True, reason="Certificate is valid"), 200

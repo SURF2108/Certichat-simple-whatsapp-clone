@@ -1,12 +1,15 @@
 """
 app/messaging/routes.py – conversation and message REST API
 """
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from datetime import datetime
 
 from app.models.user import (
     db, User, Conversation, ConversationMember, Message, Certificate, AuditEvent
 )
+from app.pki.validation import validate_certificate
+from app.pki.ca import get_ca_cert_pem
 
 messaging_bp = Blueprint("messaging", __name__)
 
@@ -99,12 +102,15 @@ def get_messages(conv_id: int):
     since = request.args.get("since")
     q = Message.query.filter_by(conversation_id=conv_id).order_by(Message.created_at.asc())
     if since:
-        from datetime import datetime, timezone
         try:
-            since_dt = datetime.fromisoformat(since)
-            q = q.filter(Message.created_at > since_dt)
+            since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
+            if since_dt.tzinfo is None:
+                raise ValueError
         except ValueError:
-            pass
+            return jsonify(
+                error="since must be an ISO-8601 timestamp with timezone"
+            ), 400
+        q = q.filter(Message.created_at > since_dt)
 
     msgs = q.all()
     # Mark pending messages as delivered
@@ -124,23 +130,54 @@ def send_message(conv_id: int):
         return jsonify(error="Forbidden"), 403
 
     data = request.get_json(silent=True) or {}
-    required = ["recipient_id", "ciphertext", "nonce", "encrypted_aes_key", "signature"]
+    required = [
+        "recipient_id",
+        "ciphertext",
+        "nonce",
+        "encrypted_aes_key",
+        "signature",
+        "sender_certificate_id",
+        "timestamp",
+    ]
     for field in required:
         if not data.get(field):
             return jsonify(error=f"Missing field: {field}"), 400
 
     recipient_id = data["recipient_id"]
+    try:
+        envelope_timestamp = data["timestamp"]
+        if not isinstance(envelope_timestamp, str) or len(envelope_timestamp) > 40:
+            raise ValueError
+        parsed_timestamp = datetime.fromisoformat(
+            envelope_timestamp.replace("Z", "+00:00")
+        )
+        if parsed_timestamp.tzinfo is None:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify(error="timestamp must be an ISO-8601 timestamp with timezone"), 400
+
     if not _is_member(conv, recipient_id):
         return jsonify(error="Recipient not in conversation"), 403
 
-    # Optionally attach sender certificate ID
     sender_cert_id = data.get("sender_certificate_id")
-    if sender_cert_id:
-        cert = Certificate.query.filter_by(
-            certificate_id=sender_cert_id, user_id=uid, status="valid"
-        ).first()
-        if not cert:
-            sender_cert_id = None
+    cert = Certificate.query.filter_by(
+        certificate_id=sender_cert_id,
+        user_id=uid,
+        certificate_type="signing",
+        status="valid",
+    ).first()
+    if not cert:
+        return jsonify(error="A valid signing certificate is required"), 400
+
+    sender = User.query.get_or_404(uid)
+    cert_validation = validate_certificate(
+        cert.certificate_pem,
+        get_ca_cert_pem(current_app.config["CA_CERTIFICATE_PATH"]),
+        expected_username=sender.username,
+        expected_cert_type="signing",
+    )
+    if not cert_validation["valid"]:
+        return jsonify(error=f"Invalid signing certificate: {cert_validation['reason']}"), 400
 
     msg = Message(
         conversation_id=conv_id,
@@ -151,6 +188,7 @@ def send_message(conv_id: int):
         encrypted_aes_key=data["encrypted_aes_key"],
         signature=data["signature"],
         sender_certificate_id=sender_cert_id,
+        envelope_timestamp=envelope_timestamp,
     )
     db.session.add(msg)
 

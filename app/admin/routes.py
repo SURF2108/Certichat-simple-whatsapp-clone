@@ -2,7 +2,7 @@
 app/admin/routes.py – admin dashboard (HTML + JSON API)
 Requires JWT with is_admin=True claim.
 """
-from flask import Blueprint, request, jsonify, render_template
+from flask import Blueprint, request, jsonify, current_app, send_from_directory
 from flask_jwt_extended import jwt_required, get_jwt
 
 from app.models.user import db, User, Certificate, AuditEvent, RevokedCertificate
@@ -21,7 +21,7 @@ def _require_admin():
 
 @admin_bp.route("/")
 def dashboard():
-    return render_template("admin.html")
+    return send_from_directory(current_app.static_folder, "dist/index.html")
 
 
 # ── User management ─────────────────────────────────────────────────────────
@@ -68,7 +68,12 @@ def audit_log():
     err = _require_admin()
     if err:
         return err
-    limit = int(request.args.get("limit", 100))
+    try:
+        limit = int(request.args.get("limit", 100))
+    except ValueError:
+        return jsonify(error="limit must be an integer between 1 and 500"), 400
+    if not 1 <= limit <= 500:
+        return jsonify(error="limit must be an integer between 1 and 500"), 400
     events = (
         AuditEvent.query.order_by(AuditEvent.event_time.desc()).limit(limit).all()
     )

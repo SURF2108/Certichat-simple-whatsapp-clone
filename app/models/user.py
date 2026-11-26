@@ -111,6 +111,7 @@ class Message(db.Model):
     sender_certificate_id = db.Column(
         db.Integer, db.ForeignKey("certificates.certificate_id"), nullable=True
     )
+    envelope_timestamp = db.Column(db.String(40), nullable=True)
 
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -135,6 +136,7 @@ class Message(db.Model):
             "encrypted_aes_key": self.encrypted_aes_key,
             "signature": self.signature,
             "sender_certificate_id": self.sender_certificate_id,
+            "timestamp": self.envelope_timestamp or self.created_at.isoformat(),
             "created_at": self.created_at.isoformat(),
             "delivery_status": self.delivery_status,
             "sender_username": self.sender.username if self.sender else None,

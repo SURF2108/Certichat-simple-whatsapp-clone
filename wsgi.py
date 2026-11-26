@@ -14,6 +14,8 @@ app = create_app()
 
 with app.app_context():
     db.create_all()
+    from app.migrations import migrate_schema
+    migrate_schema()
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 5000))

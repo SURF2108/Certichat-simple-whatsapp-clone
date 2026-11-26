@@ -1,3 +1,11 @@
+FROM node:24-alpine AS frontend-build
+
+WORKDIR /frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -13,6 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+COPY --from=frontend-build /app/app/static/dist/ app/static/dist/
 
 # Persistent directories for SQLite database and CA keys
 RUN mkdir -p instance ca_private

@@ -1,7 +1,6 @@
 """
 tests/test_pki.py – PKI / Certificate Authority tests
 """
-import pytest
 from pathlib import Path
 
 
@@ -26,48 +25,36 @@ def test_csr_requires_auth(client):
 
 
 def test_csr_spki_flow(client, auth_headers):
-    """
-    Test the SPKI-based certificate request (semester-project simplification).
-    We use the cryptography library server-side to simulate what the browser does.
-    """
+    """A signing certificate is issued only after its key signs a fresh challenge."""
     from cryptography.hazmat.primitives.asymmetric import rsa, padding
     from cryptography.hazmat.primitives import hashes, serialization
-    import base64, json, time
+    import base64
 
     _ensure_keys()
 
-    # Generate RSA signing key pair (simulating browser)
     sig_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    enc_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
     sig_spki = base64.b64encode(sig_key.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )).decode()
-    enc_spki = base64.b64encode(enc_key.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )).decode()
-
-    challenge = json.dumps({
-        "username": "testuser",
+    challenge_res = client.post("/api/pki/csr/challenge", json={
         "cert_type": "signing",
-        "sig_spki": sig_spki,
-        "enc_spki": enc_spki,
-        "ts": int(time.time() * 1000),
-    })
+        "spki_b64": sig_spki,
+    }, headers=auth_headers)
+    assert challenge_res.status_code == 200
+    challenge_data = challenge_res.get_json()
+    challenge = base64.b64decode(challenge_data["challenge"])
     sig_bytes = sig_key.sign(
-        challenge.encode("utf-8"),
+        challenge,
         padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
         hashes.SHA256(),
     )
-    sig_b64 = base64.b64encode(sig_bytes).decode()
 
     res = client.post("/api/pki/csr", json={
         "cert_type": "signing",
         "spki_b64": sig_spki,
-        "challenge": challenge,
-        "challenge_signature": sig_b64,
-        "sig_spki": sig_spki,
-        "enc_spki": enc_spki,
+        "challenge_token": challenge_data["challenge_token"],
+        "challenge_response": base64.b64encode(challenge).decode(),
+        "challenge_signature": base64.b64encode(sig_bytes).decode(),
     }, headers=auth_headers)
 
     assert res.status_code == 201, res.get_json()
@@ -76,16 +63,120 @@ def test_csr_spki_flow(client, auth_headers):
     assert "serial_number" in data
 
 
-def test_cert_validation_endpoint(client, auth_headers):
-    res = client.get("/api/pki/ca-cert")
-    ca_pem = res.get_json()["ca_certificate_pem"]
+def test_encryption_cert_requires_private_key_proof(client, auth_headers):
+    from cryptography.hazmat.primitives.asymmetric import rsa, padding
+    from cryptography.hazmat.primitives import hashes, serialization
+    import base64
 
-    # Validate the CA cert itself (not a user cert, but tests the endpoint)
-    res2 = client.post("/api/pki/validate", json={
-        "certificate_pem": ca_pem,
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    spki = base64.b64encode(key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )).decode()
+    challenge_res = client.post("/api/pki/csr/challenge", json={
+        "cert_type": "encryption",
+        "spki_b64": spki,
     }, headers=auth_headers)
-    # CA cert is not issued by itself in the standard sense (self-signed → valid CA sig)
-    assert res2.status_code == 200
+    assert challenge_res.status_code == 200
+    challenge_data = challenge_res.get_json()
+    encrypted_challenge = base64.b64decode(challenge_data["challenge"])
+    challenge = key.decrypt(
+        encrypted_challenge,
+        padding.OAEP(
+            mgf=padding.MGF1(hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None,
+        ),
+    )
+
+    response = client.post("/api/pki/csr", json={
+        "cert_type": "encryption",
+        "spki_b64": spki,
+        "challenge_token": challenge_data["challenge_token"],
+        "challenge_response": base64.b64encode(challenge).decode(),
+    }, headers=auth_headers)
+    assert response.status_code == 201, response.get_json()
+
+    bad_response = client.post("/api/pki/csr", json={
+        "cert_type": "encryption",
+        "spki_b64": spki,
+        "challenge_token": challenge_data["challenge_token"],
+        "challenge_response": base64.b64encode(b"not the challenge").decode(),
+    }, headers=auth_headers)
+    assert bad_response.status_code == 400
+
+    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    other_spki = base64.b64encode(other_key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )).decode()
+    mismatched_key = client.post("/api/pki/csr", json={
+        "cert_type": "encryption",
+        "spki_b64": other_spki,
+        "challenge_token": challenge_data["challenge_token"],
+        "challenge_response": base64.b64encode(challenge).decode(),
+    }, headers=auth_headers)
+    assert mismatched_key.status_code == 400
+
+
+def test_cert_validation_checks_owner_and_usage(
+    client, auth_headers, certificate_factory, app
+):
+    from app.models.user import User, db
+
+    with app.app_context():
+        user = User.query.filter_by(username="testuser").first()
+        user_id = user.user_id
+
+    _, cert_id, cert_pem = certificate_factory("testuser", user_id, "signing")
+    response = client.post("/api/pki/validate", json={
+        "certificate_pem": cert_pem,
+        "username": "testuser",
+        "cert_type": "signing",
+    }, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.get_json()["valid"] is True
+
+    wrong_usage = client.post("/api/pki/validate", json={
+        "certificate_pem": cert_pem,
+        "username": "testuser",
+        "cert_type": "encryption",
+    }, headers=auth_headers)
+    assert wrong_usage.get_json()["valid"] is False
+    wrong_owner = client.post("/api/pki/validate", json={
+        "certificate_pem": cert_pem,
+        "username": "somebody_else",
+        "cert_type": "signing",
+    }, headers=auth_headers)
+    assert wrong_owner.get_json()["valid"] is False
+
+    client.post("/api/auth/register", json={
+        "username": "certificate_admin",
+        "email": "certificate_admin@example.com",
+        "password": "testpass123",
+    })
+    with app.app_context():
+        admin = User.query.filter_by(username="certificate_admin").first()
+        admin.is_admin = True
+        db.session.commit()
+    admin_login = client.post("/api/auth/login", json={
+        "username": "certificate_admin",
+        "password": "testpass123",
+    }).get_json()
+    admin_headers = {
+        "Authorization": f"Bearer {admin_login['access_token']}",
+        "Content-Type": "application/json",
+    }
+    revoked = client.post(
+        f"/api/pki/certificates/{cert_id}/revoke",
+        json={"reason": "test_revocation"},
+        headers=admin_headers,
+    )
+    assert revoked.status_code == 200
+    revoked_validation = client.post("/api/pki/validate", json={
+        "certificate_pem": cert_pem,
+        "username": "testuser",
+        "cert_type": "signing",
+    }, headers=auth_headers)
+    assert revoked_validation.get_json()["valid"] is False
 
 
 def test_revocation_requires_admin(client, auth_headers):

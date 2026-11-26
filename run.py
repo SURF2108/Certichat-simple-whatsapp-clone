@@ -96,7 +96,9 @@ if __name__ == "__main__":
     app = create_app()
     with app.app_context():
         from app.models.user import db
+        from app.migrations import migrate_schema
         db.create_all()
+        migrate_schema()
     port = int(os.getenv("PORT", 5000))
     print(f"[run] Starting CertiChat on http://127.0.0.1:{port}")
     socketio.run(app, host="0.0.0.0", port=port, debug=True, allow_unsafe_werkzeug=True)

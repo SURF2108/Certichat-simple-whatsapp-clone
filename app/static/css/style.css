@@ -152,6 +152,12 @@ input:focus { outline: none; border-color: var(--wa-teal); }
 .user-list li:hover, .conv-item:hover, .conv-item.active {
   background: var(--wa-sidebar-bg);
 }
+.user-list li[role="button"]:focus-visible, .conv-item:focus-visible,
+.btn:focus-visible, .icon-btn:focus-visible, .admin-nav-btn:focus-visible {
+  outline: 2px solid var(--wa-teal);
+  outline-offset: -2px;
+}
+.list-message { color: var(--text-secondary); cursor: default !important; }
 
 .conv-info { flex: 1; min-width: 0; }
 .conv-name { font-weight: 600; font-size: 14px; }
@@ -228,6 +234,16 @@ input:focus { outline: none; border-color: var(--wa-teal); }
 
 .msg-text { font-size: 14px; }
 .msg-error { font-size: 12px; color: var(--danger); font-style: italic; }
+.msg-sent-placeholder { color: var(--text-secondary); font-style: italic; }
+.chat-alert, .global-alert {
+  background: #FEE2E2; color: var(--danger); padding: 8px 14px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.chat-alert button { border: 0; background: transparent; color: inherit; font-size: 20px; cursor: pointer; }
+.global-alert { position: fixed; right: 16px; bottom: 16px; z-index: 20; border-radius: 8px; box-shadow: var(--shadow); }
+.owned-cert { border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 12px; }
+.modal-wide { max-width: 760px; }
+.mobile-back { display: none; }
 
 /* Composer */
 .composer {
@@ -289,6 +305,7 @@ hr { border: none; border-top: 1px solid var(--border); }
 }
 .admin-header .auth-logo { color: #fff; }
 .admin-header .btn-outline { color: #fff; border-color: rgba(255,255,255,.5); }
+.admin-header-actions { display: flex; align-items: center; gap: 8px; }
 
 .admin-container { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
 
@@ -302,6 +319,9 @@ hr { border: none; border-top: 1px solid var(--border); }
 
 .admin-tab { background: var(--wa-panel); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
 .admin-tab h2 { margin-bottom: 16px; font-size: 18px; }
+.admin-title-row { display: flex; align-items: baseline; gap: 8px; }
+.admin-title-row small { margin-bottom: 16px; color: var(--text-secondary); }
+.table-scroll { overflow-x: auto; }
 
 .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .admin-table th { background: var(--wa-sidebar-bg); padding: 10px 12px; text-align: left; font-weight: 700; border-bottom: 2px solid var(--border); }
@@ -324,3 +344,22 @@ hr { border: none; border-top: 1px solid var(--border); }
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
+
+@media (max-width: 760px) {
+  #app { grid-template-columns: minmax(0, 1fr); }
+  #sidebar { min-width: 0; }
+  #sidebar.sidebar-selected { display: none; }
+  #chat-area { min-width: 0; }
+  .chat-header { padding: 10px 12px; }
+  .mobile-back { display: inline-flex; }
+  .msg-bubble { max-width: 88%; }
+  .messages { padding: 12px; }
+  .composer { padding: 8px; }
+  .admin-header { padding: 12px; gap: 8px; flex-wrap: wrap; }
+  .admin-container { margin-top: 16px; }
+  .admin-nav { overflow-x: auto; }
+  .admin-nav-btn { padding: 8px 14px; white-space: nowrap; }
+  .admin-tab { padding: 14px; }
+  .modal-content { width: calc(100% - 24px); max-height: 92vh; }
+  .modal-body { padding: 14px; }
+}

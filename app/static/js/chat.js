@@ -18,6 +18,7 @@ const TOKEN = sessionStorage.getItem("cc_token") || localStorage.getItem("cc_tok
 const MY_UID = parseInt(sessionStorage.getItem("cc_user_id") || localStorage.getItem("cc_user_id")) || 0;
 const MY_USERNAME = sessionStorage.getItem("cc_username") || localStorage.getItem("cc_username") || "User";
 const IS_ADMIN = (sessionStorage.getItem("cc_is_admin") || localStorage.getItem("cc_is_admin")) === "1";
+const CERT_CACHE_TTL_MS = 5000;
 
 if (!TOKEN) {
   window.location.href = "/login";
@@ -363,7 +364,7 @@ async function openConversation(conv, other) {
 
   // Validate peer certificate
   updateCertStatus("cert-unknown", "Certificate: checking…");
-  validatePeerCerts(other.user_id, other.username);
+  await validatePeerCerts(other.user_id, other.username, true);
 
   // Join Socket.IO room
   joinRoom(conv.conversation_id);
@@ -383,58 +384,49 @@ function updateCertStatus(cls, text) {
   el.textContent = text;
 }
 
-async function validatePeerCerts(userId, username) {
-  if (certValidationCache[userId]) {
-    const cv = certValidationCache[userId];
+async function validatePeerCerts(userId, username, forceRefresh = false) {
+  const cached = certValidationCache[userId];
+  if (!forceRefresh && cached && Date.now() - cached.checkedAt < CERT_CACHE_TTL_MS) {
+    const cv = cached;
     updateCertStatus(cv.valid ? "cert-valid" : "cert-invalid",
       cv.valid ? "Certificate: ✓ Trusted" : `Certificate: ✗ ${cv.reason}`);
-    return;
+    return cv;
   }
 
   try {
     const certs = await CCCerts.fetchUserCertificates(userId);
-    if (!certs.length) {
-      updateCertStatus("cert-unknown", "Certificate: No cert found");
-      return;
-    }
-
-    // Validate both certs
     const encCert = certs.find(c => c.certificate_type === "encryption");
     const sigCert = certs.find(c => c.certificate_type === "signing");
-
     peerCerts[userId] = { enc: encCert, sig: sigCert };
 
-    // Validate at least the encryption cert
-    const certToValidate = encCert || sigCert;
-    if (!certToValidate) return;
-
-    const vResult = await CCCerts.validateCertificateForUser(
-      certToValidate.certificate_pem, username
-    );
-
-    certValidationCache[userId] = vResult;
-    updateCertStatus(
-      vResult.valid ? "cert-valid" : "cert-invalid",
-      vResult.valid ? "Certificate: ✓ Trusted" : `Certificate: ✗ ${vResult.reason}`
-    );
-
-    if (vResult.valid) {
-      // Pre-load public keys
-      if (encCert) {
-        peerPubKeys[userId] = peerPubKeys[userId] || {};
-        peerPubKeys[userId].enc = await CCCerts.extractPublicKeyFromCertPem(
-          encCert.certificate_pem, "encryption"
-        );
-      }
-      if (sigCert) {
-        peerPubKeys[userId] = peerPubKeys[userId] || {};
-        peerPubKeys[userId].sig = await CCCerts.extractPublicKeyFromCertPem(
-          sigCert.certificate_pem, "signing"
-        );
-      }
+    if (!encCert || !sigCert) {
+      throw new Error("Both encryption and signing certificates are required");
     }
+
+    const [encValidation, sigValidation] = await Promise.all([
+      CCCerts.validateCertificateForUser(encCert.certificate_pem, username, "encryption"),
+      CCCerts.validateCertificateForUser(sigCert.certificate_pem, username, "signing"),
+    ]);
+    const failed = [encValidation, sigValidation].find(result => !result.valid);
+    if (failed) throw new Error(failed.reason || "Certificate validation failed");
+
+    peerPubKeys[userId] = {
+      enc: await CCCerts.extractPublicKeyFromCertPem(encCert.certificate_pem, "encryption"),
+      sig: await CCCerts.extractPublicKeyFromCertPem(sigCert.certificate_pem, "signing"),
+    };
+    const result = { valid: true, reason: "OK", checkedAt: Date.now() };
+    certValidationCache[userId] = result;
+    updateCertStatus("cert-valid", "Certificate: ✓ Trusted");
+    return result;
   } catch (err) {
+    const result = {
+      valid: false,
+      reason: err.message,
+      checkedAt: Date.now(),
+    };
+    certValidationCache[userId] = result;
     updateCertStatus("cert-invalid", `Certificate: ✗ ${err.message}`);
+    return result;
   }
 }
 
@@ -469,7 +461,10 @@ async function sendMessage(plaintext) {
   }
 
   // Check peer cert validity
-  const cv = certValidationCache[otherUserId];
+  const cv = await validatePeerCerts(
+    otherUserId,
+    currentConv.other_user.username
+  );
   if (!cv || !cv.valid) {
     addSystemMessage("⚠ Recipient certificate not trusted. Cannot send encrypted message.");
     return;
@@ -482,30 +477,35 @@ async function sendMessage(plaintext) {
   }
 
   try {
+    const myCerts = await CCCerts.fetchUserCertificates(MY_UID, "signing");
+    const sigCert = myCerts.find(c => c.status === "valid");
+    if (!sigCert) {
+      addSystemMessage("⚠ Request a signing certificate before sending messages.");
+      return;
+    }
+
     // 1. Encrypt the message
     const { ciphertext, nonce, encryptedAesKey } = await CC.encryptMessage(
       plaintext, peerPubKeys[otherUserId].enc
     );
 
-    // 2. Build canonical envelope (without signature)
+    // 2. Build the exact envelope that the recipient will verify.
+    const timestamp = new Date().toISOString();
     const envelope = {
       sender_id:       MY_UID,
       recipient_id:    otherUserId,
       conversation_id: currentConv.conversation_id,
-      timestamp:       new Date().toISOString(),
+      timestamp,
       ciphertext,
       nonce,
       encrypted_aes_key: encryptedAesKey,
+      sender_certificate_id: sigCert.certificate_id,
     };
 
-    // 3. Sign the envelope
+    // 3. Sign the envelope before sending it.
     const signature = await CC.signEnvelope(envelope);
 
-    // 4. Get our signing cert ID
-    const myCerts = await CCCerts.fetchUserCertificates(MY_UID);
-    const sigCert = myCerts.find(c => c.certificate_type === "signing" && c.status === "valid");
-
-    // 5. Send to server
+    // 4. Send the unchanged signed fields to the server.
     const res = await fetch(`/api/conversations/${currentConv.conversation_id}/messages`, {
       method: "POST",
       headers: authH,
@@ -515,7 +515,8 @@ async function sendMessage(plaintext) {
         nonce,
         encrypted_aes_key:   encryptedAesKey,
         signature,
-        sender_certificate_id: sigCert ? sigCert.certificate_id : null,
+        sender_certificate_id: sigCert.certificate_id,
+        timestamp,
       }),
     });
 
@@ -545,53 +546,69 @@ async function renderMessage(msg) {
   wrapper.className = `msg-bubble ${isSent ? "sent" : "received"}`;
   wrapper.id = msgId;
 
-  let textHTML = `<div class="msg-text msg-error">🔒 (encrypted)</div>`;
+  let textHTML = `<div class="msg-text msg-error">🔒 Message not verified</div>`;
   let sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Signature: not checked">🔐</span>`;
-  let sigOk = null;
 
   if (isSent) {
-    // For sent messages try to decrypt with our own key (we encrypted to recipient)
-    // We can't decrypt our own messages unless we also wrap to ourselves — skip display trick
-    textHTML = `<div class="msg-text" style="color:var(--text-secondary);font-style:italic">[Encrypted – visible to recipient]</div>`;
-    sigIconHTML = `<span class="msg-sig-icon sig-ok" title="Sent by you">✔</span>`;
-  } else if (CC.hasStoredKeys()) {
-    statusEl.innerHTML = `Saved keys found in browser storage. <button class="btn btn-sm btn-outline" style="margin-left:8px" onclick="unlockSavedKeys()">Unlock Keys</button>`;
-    statusEl.style.color = "var(--text-primary)";
-    document.getElementById("key-fingerprints").textContent = "";
-    document.getElementById("req-enc-cert-btn").disabled = true;
-    document.getElementById("req-sig-cert-btn").disabled = true;
+    textHTML = `<div class="msg-text" style="color:var(--text-secondary);font-style:italic">[Sent; encrypted for recipient]</div>`;
+    sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Your sent message">↗</span>`;
   } else {
-    // Try decrypt
-    if (CC.keysLoaded() && msg.ciphertext && msg.nonce && msg.encrypted_aes_key) {
-      try {
-        const plaintext = await CC.decryptMessage(msg.ciphertext, msg.nonce, msg.encrypted_aes_key);
-        textHTML = `<div class="msg-text">${escHtml(plaintext)}</div>`;
-      } catch (err) {
-        textHTML = `<div class="msg-text msg-error">🔒 Decryption failed: ${escHtml(err.message)}</div>`;
-      }
-    }
+    const senderId = msg.sender_id;
+    const senderUsername = msg.sender_username || currentConv.other_user.username;
+    const cv = await validatePeerCerts(senderId, senderUsername);
+    const senderCertificates = peerCerts[senderId];
+    const senderKeys = peerPubKeys[senderId];
 
-    // Try verify signature
-    if (msg.signature && msg.sender_id) {
-      const senderKeys = peerPubKeys[msg.sender_id];
-      if (senderKeys && senderKeys.sig) {
-        const envelope = {
-          sender_id:       msg.sender_id,
-          recipient_id:    msg.recipient_id,
-          conversation_id: msg.conversation_id,
-          timestamp:       msg.created_at,
-          ciphertext:      msg.ciphertext,
-          nonce:           msg.nonce,
-          encrypted_aes_key: msg.encrypted_aes_key,
-        };
-        try {
-          sigOk = await CC.verifySignature(envelope, msg.signature, senderKeys.sig);
-        } catch (_) { sigOk = false; }
+    if (senderId !== currentConv.other_user.user_id || !cv.valid) {
+      textHTML = `<div class="msg-text msg-error">🔒 Message rejected: sender certificate is not trusted.</div>`;
+      sigIconHTML = `<span class="msg-sig-icon sig-fail" title="Sender certificate is not trusted">⚠</span>`;
+    } else if (
+      !senderCertificates ||
+      !senderCertificates.sig ||
+      senderCertificates.sig.certificate_id !== msg.sender_certificate_id ||
+      !senderKeys ||
+      !senderKeys.sig
+    ) {
+      textHTML = `<div class="msg-text msg-error">🔒 Message rejected: signing certificate does not match.</div>`;
+      sigIconHTML = `<span class="msg-sig-icon sig-fail" title="Signing certificate mismatch">⚠</span>`;
+    } else {
+      const envelope = {
+        sender_id: msg.sender_id,
+        recipient_id: msg.recipient_id,
+        conversation_id: msg.conversation_id,
+        timestamp: msg.timestamp,
+        ciphertext: msg.ciphertext,
+        nonce: msg.nonce,
+        encrypted_aes_key: msg.encrypted_aes_key,
+        sender_certificate_id: msg.sender_certificate_id,
+      };
+      let signatureValid = false;
+      try {
+        signatureValid = await CC.verifySignature(envelope, msg.signature, senderKeys.sig);
+      } catch (_) {
+        signatureValid = false;
       }
-      if (sigOk === true)
+
+      if (!signatureValid) {
+        textHTML = `<div class="msg-text msg-error">🔒 Message rejected: signature verification failed.</div>`;
+        sigIconHTML = `<span class="msg-sig-icon sig-fail" title="Signature verification failed">⚠</span>`;
+      } else {
         sigIconHTML = `<span class="msg-sig-icon sig-ok" title="Signature verified ✓">✅</span>`;
-      else if (sigOk === false)
-        sigIconHTML = `<span class="msg-sig-icon sig-fail" title="Signature INVALID – message may be tampered!">⚠</span>`;
+        if (!CC.keysLoaded()) {
+          textHTML = `<div class="msg-text msg-error">🔒 Signature verified. Unlock your keys to decrypt this message.</div>`;
+        } else {
+          try {
+            const plaintext = await CC.decryptMessage(
+              msg.ciphertext,
+              msg.nonce,
+              msg.encrypted_aes_key
+            );
+            textHTML = `<div class="msg-text">${escHtml(plaintext)}</div>`;
+          } catch (err) {
+            textHTML = `<div class="msg-text msg-error">🔒 Decryption failed: ${escHtml(err.message)}</div>`;
+          }
+        }
+      }
     }
   }
 
