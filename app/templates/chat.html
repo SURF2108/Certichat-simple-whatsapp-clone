@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>CertiChat</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=3"/>
+  <script src="{{ url_for('static', filename='js/socket.io.min.js') }}?v=3"></script>
+  <script>
+    function openKeyModal() {
+      const el = document.getElementById("key-modal");
+      if (el) {
+        el.classList.remove("hidden");
+        el.style.display = "flex";
+      }
+      if (typeof updateKeyModalUI === "function") {
+        try { updateKeyModalUI(); } catch (e) { console.error(e); }
+      }
+    }
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.add("hidden");
+        el.style.display = "none";
+      }
+    }
+    function logoutUser() {
+      sessionStorage.clear();
+      localStorage.removeItem("cc_token");
+      localStorage.removeItem("cc_user_id");
+      localStorage.removeItem("cc_username");
+      localStorage.removeItem("cc_is_admin");
+      window.location.href = "/login";
+    }
+    function showCertDetails() {
+      const el = document.getElementById("cert-modal");
+      if (el) {
+        el.classList.remove("hidden");
+        el.style.display = "flex";
+      }
+      if (typeof window.showCertDetailsActual === "function") {
+        window.showCertDetailsActual();
+      }
+    }
+  </script>
+</head>
+<body class="chat-body">
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     APP SHELL
+════════════════════════════════════════════════════════════════════ -->
+<div id="app">
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar">
+    <header class="sidebar-header">
+      <div class="profile-info">
+        <div class="avatar" id="my-avatar">?</div>
+        <span id="my-username">…</span>
+      </div>
+      <div class="sidebar-actions">
+        <button class="icon-btn" id="key-btn" title="Manage Keys &amp; Certificates" onclick="openKeyModal()">🔐</button>
+        <button class="icon-btn" id="admin-btn" title="Admin Dashboard" style="display:none" onclick="window.open('/admin/','_blank')">⚙️</button>
+        <button class="icon-btn" id="logout-btn" title="Logout" onclick="logoutUser()">⬛</button>
+      </div>
+    </header>
+
+    <div class="search-box">
+      <input type="text" id="user-search" placeholder="Search users to chat…"/>
+    </div>
+
+    <!-- Search results -->
+    <ul id="search-results" class="user-list hidden"></ul>
+
+    <!-- Conversation list -->
+    <ul id="conv-list" class="conv-list"></ul>
+  </aside>
+
+  <!-- MAIN CHAT AREA -->
+  <main id="chat-area">
+    <div id="empty-state" class="empty-state">
+      <div class="empty-icon">💬</div>
+      <h2>CertiChat</h2>
+      <p>Select a conversation or search for a user to start chatting securely.</p>
+    </div>
+
+    <!-- Chat panel (hidden until a conversation is selected) -->
+    <div id="chat-panel" class="hidden">
+      <header class="chat-header">
+        <div class="avatar" id="peer-avatar">?</div>
+        <div class="peer-info">
+          <strong id="peer-username">…</strong>
+          <div id="cert-status" class="cert-status cert-unknown">Certificate: checking…</div>
+        </div>
+        <button class="icon-btn" id="cert-details-btn" title="Certificate details" onclick="showCertDetails()">🔏</button>
+      </header>
+
+      <div id="messages" class="messages"></div>
+
+      <form id="msg-form" class="composer">
+        <input type="text" id="msg-input" placeholder="Type an encrypted message…" autocomplete="off"/>
+        <button type="submit" class="btn btn-send" id="send-btn">➤</button>
+      </form>
+    </div>
+  </main>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     MODALS
+════════════════════════════════════════════════════════════════════ -->
+
+<!-- Key / Certificate modal -->
+<div id="key-modal" class="modal hidden">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>🔐 Keys &amp; Certificates</h3>
+      <button class="close-btn" data-modal="key-modal" onclick="closeModal('key-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="key-section">
+        <h4>Your Key Pairs</h4>
+        <p id="key-status" class="key-status">Not generated yet</p>
+        <div class="key-fingerprints" id="key-fingerprints"></div>
+        <button class="btn btn-primary" id="gen-keys-btn">Generate Key Pairs</button>
+      </div>
+      <hr/>
+      <div class="key-section">
+        <h4>Your Certificates</h4>
+        <p id="cert-my-status">No certificates yet</p>
+        <div id="my-cert-list"></div>
+        <button class="btn btn-secondary" id="req-enc-cert-btn" disabled>Request Encryption Certificate</button>
+        <button class="btn btn-secondary" id="req-sig-cert-btn" disabled>Request Signing Certificate</button>
+      </div>
+      <hr/>
+      <div class="key-section">
+        <h4>Export / Import Keys</h4>
+        <p class="note">Private keys are protected with a passphrase using AES-GCM. They never leave your browser unencrypted.</p>
+        <label>Passphrase for export
+          <input type="password" id="export-passphrase"/>
+        </label>
+        <button class="btn btn-outline" id="export-keys-btn">Export Encrypted Keys</button>
+        <label style="margin-top:8px">Import encrypted key file
+          <input type="file" id="import-key-file" accept=".json"/>
+        </label>
+        <label>Passphrase for import
+          <input type="password" id="import-passphrase"/>
+        </label>
+        <button class="btn btn-outline" id="import-keys-btn">Import Keys</button>
+        <div id="import-status" class="import-status"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Certificate details modal -->
+<div id="cert-modal" class="modal hidden">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>🔏 Certificate Details</h3>
+      <button class="close-btn" data-modal="cert-modal" onclick="closeModal('cert-modal')">✕</button>
+    </div>
+    <div class="modal-body" id="cert-modal-body">
+      <p>Loading…</p>
+    </div>
+  </div>
+</div>
+
+<!-- Scripts -->
+<script src="{{ url_for('static', filename='js/crypto.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/certificates.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/chat.js') }}?v=3"></script>
+</body>
+</html>

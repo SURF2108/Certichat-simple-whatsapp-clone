@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>CertiChat – Register</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"/>
+</head>
+<body class="auth-body">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <svg viewBox="0 0 48 48" width="52" height="52" fill="none">
+        <circle cx="24" cy="24" r="24" fill="#25D366"/>
+        <path d="M24 10a14 14 0 0 1 11.3 22.2l1.9 5.6-5.8-1.8A14 14 0 1 1 24 10z" fill="#fff"/>
+      </svg>
+      <span>CertiChat</span>
+    </div>
+    <p class="auth-subtitle">Create your secure account</p>
+    <div id="error-msg" class="alert alert-error hidden"></div>
+    <div id="success-msg" class="alert alert-success hidden"></div>
+    <form id="reg-form">
+      <label>Username
+        <input type="text" id="username" required autocomplete="username"/>
+      </label>
+      <label>Email
+        <input type="email" id="email" required autocomplete="email"/>
+      </label>
+      <label>Password
+        <input type="password" id="password" required autocomplete="new-password"/>
+      </label>
+      <label>Confirm password
+        <input type="password" id="password2" required autocomplete="new-password"/>
+      </label>
+      <button type="submit" class="btn btn-primary btn-full" id="reg-btn">Create account</button>
+    </form>
+    <p class="auth-footer">Already have an account? <a href="/login">Log in</a></p>
+  </div>
+  <script>
+    document.getElementById("reg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("reg-btn");
+      const errEl = document.getElementById("error-msg");
+      const okEl = document.getElementById("success-msg");
+      errEl.classList.add("hidden"); okEl.classList.add("hidden");
+
+      const pwd = document.getElementById("password").value;
+      if (pwd !== document.getElementById("password2").value) {
+        errEl.textContent = "Passwords do not match"; errEl.classList.remove("hidden"); return;
+      }
+      btn.disabled = true; btn.textContent = "Creating…";
+
+      try {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            email: document.getElementById("email").value.trim(),
+            password: pwd,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Registration failed");
+        okEl.textContent = "Account created! Redirecting to login…";
+        okEl.classList.remove("hidden");
+        setTimeout(() => window.location.href = "/login", 1500);
+      } catch (err) {
+        errEl.textContent = err.message; errEl.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "Create account";
+      }
+    });
+  </script>
+</body>
+</html>

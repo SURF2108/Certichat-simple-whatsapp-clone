@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>CertiChat – Login</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"/>
+</head>
+<body class="auth-body">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <svg viewBox="0 0 48 48" width="52" height="52" fill="none">
+        <circle cx="24" cy="24" r="24" fill="#25D366"/>
+        <path d="M24 10a14 14 0 0 1 11.3 22.2l1.9 5.6-5.8-1.8A14 14 0 1 1 24 10z" fill="#fff"/>
+        <path d="M18 21h2m5 0h2m-9 4h8" stroke="#25D366" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span>CertiChat</span>
+    </div>
+    <p class="auth-subtitle">Secure certificate-based messaging</p>
+    <div id="error-msg" class="alert alert-error hidden"></div>
+    <form id="login-form">
+      <label>Username
+        <input type="text" id="username" name="username" required autocomplete="username"/>
+      </label>
+      <label>Password
+        <input type="password" id="password" name="password" required autocomplete="current-password"/>
+      </label>
+      <button type="submit" class="btn btn-primary btn-full" id="login-btn">Log in</button>
+    </form>
+    <p class="auth-footer">No account? <a href="/register">Register</a></p>
+  </div>
+
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("login-btn");
+      const errEl = document.getElementById("error-msg");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Logging in…";
+
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Login failed");
+
+        sessionStorage.setItem("cc_token", data.access_token);
+        sessionStorage.setItem("cc_user_id", data.user_id);
+        sessionStorage.setItem("cc_username", data.username);
+        sessionStorage.setItem("cc_is_admin", data.is_admin ? "1" : "0");
+
+        localStorage.setItem("cc_token", data.access_token);
+        localStorage.setItem("cc_user_id", data.user_id);
+        localStorage.setItem("cc_username", data.username);
+        localStorage.setItem("cc_is_admin", data.is_admin ? "1" : "0");
+
+        window.location.href = "/chat";
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = "Log in";
+      }
+    });
+  </script>
+</body>
+</html>

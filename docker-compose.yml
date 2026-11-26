@@ -1,0 +1,17 @@
+services:
+  certichat:
+    build: .
+    container_name: certichat-app
+    ports:
+      - "5000:5000"
+    environment:
+      - SECRET_KEY=production-secret-change-in-env
+      - PORT=5000
+    volumes:
+      - certichat_db:/app/instance
+      - certichat_keys:/app/ca_private
+    restart: unless-stopped
+
+volumes:
+  certichat_db:
+  certichat_keys:

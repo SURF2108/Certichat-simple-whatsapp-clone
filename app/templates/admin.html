@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>CertiChat – Admin</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"/>
+</head>
+<body class="admin-body">
+  <header class="admin-header">
+    <div class="auth-logo">
+      <svg viewBox="0 0 48 48" width="32" height="32" fill="none">
+        <circle cx="24" cy="24" r="24" fill="#25D366"/>
+        <path d="M24 10a14 14 0 0 1 11.3 22.2l1.9 5.6-5.8-1.8A14 14 0 1 1 24 10z" fill="#fff"/>
+      </svg>
+      <span>CertiChat Admin</span>
+    </div>
+    <div>
+      <a href="/chat" class="btn btn-outline btn-sm">← Back to Chat</a>
+      <button id="logout-btn" class="btn btn-sm">Logout</button>
+    </div>
+  </header>
+
+  <div class="admin-container">
+    <nav class="admin-nav">
+      <button class="admin-nav-btn active" data-tab="users">Users</button>
+      <button class="admin-nav-btn" data-tab="certs">Certificates</button>
+      <button class="admin-nav-btn" data-tab="audit">Audit Log</button>
+    </nav>
+
+    <!-- Users tab -->
+    <section id="tab-users" class="admin-tab">
+      <h2>Registered Users</h2>
+      <div id="users-table-wrap"><p>Loading…</p></div>
+    </section>
+
+    <!-- Certificates tab -->
+    <section id="tab-certs" class="admin-tab hidden">
+      <h2>Issued Certificates</h2>
+      <div id="certs-table-wrap"><p>Loading…</p></div>
+    </section>
+
+    <!-- Audit log tab -->
+    <section id="tab-audit" class="admin-tab hidden">
+      <h2>Audit Log <small>(last 100 events)</small></h2>
+      <div id="audit-table-wrap"><p>Loading…</p></div>
+    </section>
+  </div>
+
+<script>
+const TOKEN = sessionStorage.getItem("cc_token");
+if (!TOKEN) { window.location.href = "/login"; }
+
+const headers = { "Authorization": `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+
+// Tab switching
+document.querySelectorAll(".admin-nav-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".admin-nav-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".admin-tab").forEach(t => t.classList.add("hidden"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+    loadTab(btn.dataset.tab);
+  });
+});
+
+document.getElementById("logout-btn").addEventListener("click", () => {
+  sessionStorage.clear(); window.location.href = "/login";
+});
+
+const loaded = {};
+
+async function loadTab(tab) {
+  if (loaded[tab]) return;
+  loaded[tab] = true;
+  if (tab === "users") await loadUsers();
+  if (tab === "certs") await loadCerts();
+  if (tab === "audit") await loadAudit();
+}
+
+async function loadUsers() {
+  const wrap = document.getElementById("users-table-wrap");
+  const res = await fetch("/admin/api/users", { headers });
+  if (!res.ok) { wrap.innerHTML = `<p class="error">Failed to load</p>`; return; }
+  const users = await res.json();
+  wrap.innerHTML = `<table class="admin-table">
+    <thead><tr><th>ID</th><th>Username</th><th>Email</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+    <tbody>${users.map(u => `
+      <tr>
+        <td>${u.user_id}</td>
+        <td>${u.username}</td>
+        <td>${u.email}</td>
+        <td><span class="badge badge-${u.account_status}">${u.account_status}</span></td>
+        <td>${new Date(u.created_at).toLocaleDateString()}</td>
+        <td>${u.account_status === "active"
+          ? `<button class="btn btn-sm btn-danger" onclick="disableUser(${u.user_id})">Disable</button>`
+          : ""}</td>
+      </tr>`).join("")}
+    </tbody>
+  </table>`;
+}
+
+async function disableUser(uid) {
+  if (!confirm("Disable this user account?")) return;
+  const res = await fetch(`/admin/api/users/${uid}/disable`, { method: "POST", headers });
+  if (res.ok) { loaded.users = false; loadUsers(); }
+}
+
+async function loadCerts() {
+  const wrap = document.getElementById("certs-table-wrap");
+  const res = await fetch("/admin/api/certificates", { headers });
+  if (!res.ok) { wrap.innerHTML = `<p class="error">Failed to load</p>`; return; }
+  const certs = await res.json();
+  wrap.innerHTML = `<table class="admin-table">
+    <thead><tr><th>ID</th><th>User</th><th>Type</th><th>Serial</th><th>Status</th><th>Expires</th><th>Actions</th></tr></thead>
+    <tbody>${certs.map(c => `
+      <tr>
+        <td>${c.certificate_id}</td>
+        <td>${c.user_id}</td>
+        <td>${c.certificate_type}</td>
+        <td class="mono">${c.serial_number.substring(0,16)}…</td>
+        <td><span class="badge badge-${c.status}">${c.status}</span></td>
+        <td>${new Date(c.expires_at).toLocaleDateString()}</td>
+        <td>${c.status === "valid"
+          ? `<button class="btn btn-sm btn-danger" onclick="revokeCert(${c.certificate_id})">Revoke</button>`
+          : ""}</td>
+      </tr>`).join("")}
+    </tbody>
+  </table>`;
+}
+
+async function revokeCert(certId) {
+  const reason = prompt("Revocation reason:", "admin_revoked");
+  if (!reason) return;
+  const res = await fetch(`/api/pki/certificates/${certId}/revoke`, {
+    method: "POST", headers,
+    body: JSON.stringify({ reason }),
+  });
+  if (res.ok) { loaded.certs = false; loadCerts(); }
+}
+
+async function loadAudit() {
+  const wrap = document.getElementById("audit-table-wrap");
+  const res = await fetch("/admin/api/audit", { headers });
+  if (!res.ok) { wrap.innerHTML = `<p class="error">Failed to load</p>`; return; }
+  const events = await res.json();
+  wrap.innerHTML = `<table class="admin-table">
+    <thead><tr><th>ID</th><th>Actor</th><th>Event</th><th>Time</th><th>Details</th></tr></thead>
+    <tbody>${events.map(e => `
+      <tr>
+        <td>${e.event_id}</td>
+        <td>${e.actor_user_id ?? "—"}</td>
+        <td>${e.event_type}</td>
+        <td>${new Date(e.event_time).toLocaleString()}</td>
+        <td class="mono small">${e.details ?? ""}</td>
+      </tr>`).join("")}
+    </tbody>
+  </table>`;
+}
+
+// Auto-load first tab
+loadTab("users");
+</script>
+</body>
+</html>

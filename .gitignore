@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Secrets & keys — NEVER commit
+.env
+ca_private/
+instance/
+*.pem
+*.key
+*.db
+
+# Test/editor
+.pytest_cache/
+.vscode/
+*.egg-info/
+dist/
+build/
