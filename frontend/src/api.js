@@ -52,7 +52,10 @@ export function clearSession() {
 
 export function formatTime(value, includeDate = false) {
   if (!value) return "";
-  const date = new Date(value);
+  const normalized = typeof value === "string" && value.includes("T") && !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    ? `${value}Z`
+    : value;
+  const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString([], includeDate
     ? { dateStyle: "short", timeStyle: "short" }

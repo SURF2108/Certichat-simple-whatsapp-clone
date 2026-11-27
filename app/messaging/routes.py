@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.exceptions import InvalidSignature
 
 from app.models.user import (
-    db, User, Conversation, ConversationMember, Message, Certificate, AuditEvent
+    db, User, Conversation, ConversationMember, Message, Certificate, AuditEvent, _utc_iso
 )
 from app.pki.validation import validate_certificate
 from app.pki.ca import get_ca_cert_pem
@@ -85,9 +85,9 @@ def _conv_dict(conv: Conversation, current_uid: int) -> dict:
     )
     return {
         "conversation_id": conv.conversation_id,
-        "created_at": conv.created_at.isoformat(),
+        "created_at": _utc_iso(conv.created_at),
         "other_user": other_member.user.to_public_dict() if other_member else None,
-        "last_message_at": last_msg.created_at.isoformat() if last_msg else None,
+        "last_message_at": _utc_iso(last_msg.created_at) if last_msg else None,
         "unread_count": Message.query.filter_by(
             conversation_id=conv.conversation_id,
             recipient_id=current_uid,

@@ -39,7 +39,7 @@ class User(db.Model):
             "user_id": self.user_id,
             "username": self.username,
             "email": self.email,
-            "created_at": self.created_at.isoformat(),
+            "created_at": _utc_iso(self.created_at),
             "account_status": self.account_status,
         }
 
@@ -68,8 +68,8 @@ class Certificate(db.Model):
             "user_id": self.user_id,
             "certificate_type": self.certificate_type,
             "serial_number": self.serial_number,
-            "issued_at": self.issued_at.isoformat(),
-            "expires_at": self.expires_at.isoformat(),
+            "issued_at": _utc_iso(self.issued_at),
+            "expires_at": _utc_iso(self.expires_at),
             "status": self.status,
         }
         if include_pem:

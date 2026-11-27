@@ -5,7 +5,7 @@ Requires JWT with is_admin=True claim.
 from flask import Blueprint, request, jsonify, current_app, send_from_directory
 from flask_jwt_extended import jwt_required, get_jwt
 
-from app.models.user import db, User, Certificate, AuditEvent, RevokedCertificate
+from app.models.user import db, User, Certificate, AuditEvent, RevokedCertificate, _utc_iso
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -82,7 +82,7 @@ def audit_log():
             "event_id": e.event_id,
             "actor_user_id": e.actor_user_id,
             "event_type": e.event_type,
-            "event_time": e.event_time.isoformat(),
+            "event_time": _utc_iso(e.event_time),
             "details": e.details,
         }
         for e in events
