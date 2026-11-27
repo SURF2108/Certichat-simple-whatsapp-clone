@@ -111,7 +111,37 @@ export default function ChatPage({ onNavigate, onLogout }) {
   const renderMessage = useCallback(async (message, conversation) => {
     const isSent = message.sender_id === MY_UID;
     if (isSent) {
-      return { ...message, isSent, text: "[Sent; encrypted for recipient]", verification: "sent" };
+      if (message.localPlaintext) {
+        return { ...message, isSent, text: message.localPlaintext, verification: "verified", isPlaceholder: false };
+      }
+      if (message.sender_encrypted_aes_key) {
+        if (!keyLoaded || !CC.keysLoaded()) {
+          return {
+            ...message,
+            isSent,
+            text: "🔒 Unlock your keys to decrypt this message.",
+            verification: "sent",
+            isPlaceholder: true,
+          };
+        }
+        try {
+          const plaintext = await CC.decryptMessage(
+            message.ciphertext,
+            message.nonce,
+            message.sender_encrypted_aes_key,
+          );
+          return { ...message, isSent, text: plaintext, verification: "verified", isPlaceholder: false };
+        } catch (error) {
+          return {
+            ...message,
+            isSent,
+            text: `🔒 Decryption failed: ${error.message}`,
+            verification: "sent",
+            isPlaceholder: true,
+          };
+        }
+      }
+      return { ...message, isSent, text: "[Sent; encrypted for recipient]", verification: "sent", isPlaceholder: true };
     }
 
     const peer = conversation?.other_user;
@@ -375,13 +405,14 @@ export default function ChatPage({ onNavigate, onLogout }) {
             ciphertext: envelope.ciphertext,
             nonce: envelope.nonce,
             encrypted_aes_key: envelope.encrypted_aes_key,
+            sender_encrypted_aes_key: encrypted.senderEncryptedAesKey,
             signature,
             sender_certificate_id: envelope.sender_certificate_id,
             timestamp,
           }),
         },
       );
-      await appendMessage(message, conversation);
+      await appendMessage({ ...message, localPlaintext: text }, conversation);
       await refreshConversations();
     } catch (error) {
       setPageError(`Message could not be sent: ${error.message}`);
@@ -616,7 +647,7 @@ export default function ChatPage({ onNavigate, onLogout }) {
                   className={`msg-bubble ${message.isSent ? "sent" : "received"}`}
                   key={`${message.conversation_id}-${message.message_id}`}
                 >
-                  <div className={`msg-text${message.verification === "failed" ? " msg-error" : ""}${message.isSent ? " msg-sent-placeholder" : ""}`}>
+                  <div className={`msg-text${message.verification === "failed" ? " msg-error" : ""}${message.isPlaceholder ? " msg-sent-placeholder" : ""}`}>
                     {message.text}
                   </div>
                   <div className="msg-meta">

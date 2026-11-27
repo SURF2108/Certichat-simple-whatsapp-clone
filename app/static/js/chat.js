@@ -485,7 +485,7 @@ async function sendMessage(plaintext) {
     }
 
     // 1. Encrypt the message
-    const { ciphertext, nonce, encryptedAesKey } = await CC.encryptMessage(
+    const { ciphertext, nonce, encryptedAesKey, senderEncryptedAesKey } = await CC.encryptMessage(
       plaintext, peerPubKeys[otherUserId].enc
     );
 
@@ -514,6 +514,7 @@ async function sendMessage(plaintext) {
         ciphertext,
         nonce,
         encrypted_aes_key:   encryptedAesKey,
+        sender_encrypted_aes_key: senderEncryptedAesKey,
         signature,
         sender_certificate_id: sigCert.certificate_id,
         timestamp,
@@ -550,8 +551,26 @@ async function renderMessage(msg) {
   let sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Signature: not checked">🔐</span>`;
 
   if (isSent) {
-    textHTML = `<div class="msg-text" style="color:var(--text-secondary);font-style:italic">[Sent; encrypted for recipient]</div>`;
-    sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Your sent message">↗</span>`;
+    if (msg.sender_encrypted_aes_key && CC.keysLoaded()) {
+      try {
+        const plaintext = await CC.decryptMessage(
+          msg.ciphertext,
+          msg.nonce,
+          msg.sender_encrypted_aes_key
+        );
+        textHTML = `<div class="msg-text">${escHtml(plaintext)}</div>`;
+        sigIconHTML = `<span class="msg-sig-icon sig-ok" title="Your sent encrypted message">✅</span>`;
+      } catch (err) {
+        textHTML = `<div class="msg-text msg-error">🔒 Decryption failed: ${escHtml(err.message)}</div>`;
+        sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Your sent message">↗</span>`;
+      }
+    } else if (msg.sender_encrypted_aes_key) {
+      textHTML = `<div class="msg-text msg-error">🔒 Unlock your keys to decrypt this message.</div>`;
+      sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Your sent message">↗</span>`;
+    } else {
+      textHTML = `<div class="msg-text" style="color:var(--text-secondary);font-style:italic">[Sent; encrypted for recipient]</div>`;
+      sigIconHTML = `<span class="msg-sig-icon sig-unk" title="Your sent message">↗</span>`;
+    }
   } else {
     const senderId = msg.sender_id;
     const senderUsername = msg.sender_username || currentConv.other_user.username;

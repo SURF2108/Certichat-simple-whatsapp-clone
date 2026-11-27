@@ -206,11 +206,21 @@ async function encryptMessage(plaintext, recipientEncPublicKey) {
     recipientEncPublicKey,
     rawAes
   );
+  let senderWrappedAes = null;
+  if (CC.keys.encPub) {
+    const senderBuf = await crypto.subtle.encrypt(
+      { name: "RSA-OAEP" },
+      CC.keys.encPub,
+      rawAes
+    );
+    senderWrappedAes = buf2b64(senderBuf);
+  }
 
   return {
     ciphertext: buf2b64(cipherBuf),
     nonce: buf2b64(nonce),
     encryptedAesKey: buf2b64(wrappedAes),
+    senderEncryptedAesKey: senderWrappedAes,
   };
 }
 

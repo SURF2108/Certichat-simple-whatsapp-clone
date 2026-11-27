@@ -231,6 +231,7 @@ def send_message(conv_id: int):
         ciphertext=data["ciphertext"],
         nonce=data["nonce"],
         encrypted_aes_key=data["encrypted_aes_key"],
+        sender_encrypted_aes_key=data.get("sender_encrypted_aes_key"),
         signature=data["signature"],
         sender_certificate_id=sender_cert_id,
         envelope_timestamp=envelope_timestamp,

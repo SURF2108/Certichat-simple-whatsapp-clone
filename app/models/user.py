@@ -114,7 +114,8 @@ class Message(db.Model):
     # Encrypted payload (base64-encoded)
     ciphertext = db.Column(db.Text, nullable=False)         # AES-GCM ciphertext + tag
     nonce = db.Column(db.Text, nullable=False)              # AES-GCM nonce
-    encrypted_aes_key = db.Column(db.Text, nullable=False)  # RSA-OAEP wrapped AES key
+    encrypted_aes_key = db.Column(db.Text, nullable=False)  # RSA-OAEP wrapped AES key (for recipient)
+    sender_encrypted_aes_key = db.Column(db.Text, nullable=True)  # RSA-OAEP wrapped AES key (for sender)
     signature = db.Column(db.Text, nullable=False)          # RSA-PSS over canonical envelope
     sender_certificate_id = db.Column(
         db.Integer, db.ForeignKey("certificates.certificate_id"), nullable=True
@@ -142,6 +143,7 @@ class Message(db.Model):
             "ciphertext": self.ciphertext,
             "nonce": self.nonce,
             "encrypted_aes_key": self.encrypted_aes_key,
+            "sender_encrypted_aes_key": self.sender_encrypted_aes_key,
             "signature": self.signature,
             "sender_certificate_id": self.sender_certificate_id,
             "timestamp": self.envelope_timestamp or _utc_iso(self.created_at),

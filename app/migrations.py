@@ -18,3 +18,8 @@ def migrate_schema() -> None:
             connection.execute(
                 text("ALTER TABLE messages ADD COLUMN envelope_timestamp VARCHAR(40)")
             )
+    if "sender_encrypted_aes_key" not in message_columns:
+        with db.engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE messages ADD COLUMN sender_encrypted_aes_key TEXT")
+            )
