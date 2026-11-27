@@ -7,6 +7,14 @@ from flask_sqlalchemy import SQLAlchemy
 db = SQLAlchemy()
 
 
+def _utc_iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
 class User(db.Model):
     __tablename__ = "users"
     user_id = db.Column(db.Integer, primary_key=True)
@@ -136,8 +144,8 @@ class Message(db.Model):
             "encrypted_aes_key": self.encrypted_aes_key,
             "signature": self.signature,
             "sender_certificate_id": self.sender_certificate_id,
-            "timestamp": self.envelope_timestamp or self.created_at.isoformat(),
-            "created_at": self.created_at.isoformat(),
+            "timestamp": self.envelope_timestamp or _utc_iso(self.created_at),
+            "created_at": _utc_iso(self.created_at),
             "delivery_status": self.delivery_status,
             "sender_username": self.sender.username if self.sender else None,
         }

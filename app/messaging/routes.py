@@ -3,7 +3,7 @@ app/messaging/routes.py – conversation and message REST API
 """
 import base64
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
@@ -112,7 +112,7 @@ def get_messages(conv_id: int):
         try:
             since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
             if since_dt.tzinfo is None:
-                raise ValueError
+                since_dt = since_dt.replace(tzinfo=timezone.utc)
         except ValueError:
             return jsonify(
                 error="since must be an ISO-8601 timestamp with timezone"
