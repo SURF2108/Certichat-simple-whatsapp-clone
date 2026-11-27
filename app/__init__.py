@@ -10,12 +10,17 @@ from flask_socketio import SocketIO
 
 from app.config import Config
 
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+_render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip()
+if _render_url and _render_url not in _cors_origins:
+    _cors_origins.append(_render_url)
+
 socketio = SocketIO(
-    cors_allowed_origins=[
-        origin.strip()
-        for origin in os.getenv("CORS_ORIGINS", "").split(",")
-        if origin.strip()
-    ]
+    cors_allowed_origins=_cors_origins if _cors_origins else None
 )
 
 

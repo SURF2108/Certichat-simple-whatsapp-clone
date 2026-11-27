@@ -5,11 +5,12 @@ Production WSGI entrypoint compatible with Gunicorn, uWSGI, and PaaS providers.
 import os
 from pathlib import Path
 from run import _bootstrap_keys
+
+# Ensure cryptographic keys (CA root and JWT RS256 key pair) exist BEFORE importing app/Config
+_bootstrap_keys()
+
 from app import create_app, socketio
 from app.models.user import db
-
-# Ensure cryptographic keys (CA root and JWT RS256 key pair) exist
-_bootstrap_keys()
 
 app = create_app()
 

@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: certichat
+    runtime: docker
+    plan: free
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FLASK_ENV
+        value: production
+      - key: CORS_ORIGINS
+        sync: false

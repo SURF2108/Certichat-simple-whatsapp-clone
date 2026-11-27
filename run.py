@@ -23,12 +23,13 @@ def _bootstrap_keys() -> None:
     from cryptography.hazmat.primitives.asymmetric import rsa
     import datetime
 
-    ca_dir = Path("ca_private")
-    ca_dir.mkdir(exist_ok=True)
-    try:
-        ca_dir.chmod(0o700)
-    except PermissionError:
-        pass
+    for key_path in (CA_PRIVATE_KEY_PATH, CA_CERTIFICATE_PATH, JWT_PRIVATE_KEY_PATH, JWT_PUBLIC_KEY_PATH):
+        parent_dir = Path(key_path).parent
+        parent_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            parent_dir.chmod(0o700)
+        except PermissionError:
+            pass
 
 
     # --- JWT signing key pair ---
