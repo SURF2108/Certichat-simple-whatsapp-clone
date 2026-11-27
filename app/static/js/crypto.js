@@ -21,9 +21,9 @@ window.CC = CC;
 
 CC.keys = {
   encPriv: null,   // CryptoKey – RSA-OAEP private
-  encPub:  null,   // CryptoKey – RSA-OAEP public
+  encPub: null,   // CryptoKey – RSA-OAEP public
   sigPriv: null,   // CryptoKey – RSA-PSS private
-  sigPub:  null,   // CryptoKey – RSA-PSS public
+  sigPub: null,   // CryptoKey – RSA-PSS public
 };
 
 // ── Utility helpers ─────────────────────────────────────────────────────────
@@ -67,21 +67,25 @@ CC.publicKeyFingerprint = publicKeyFingerprint;
 async function generateKeyPairs(passphrase) {
   const [encPair, sigPair] = await Promise.all([
     crypto.subtle.generateKey(
-      { name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256" },
+      {
+        name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256"
+      },
       true, ["encrypt", "decrypt"]
     ),
     crypto.subtle.generateKey(
-      { name: "RSA-PSS", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256" },
+      {
+        name: "RSA-PSS", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256"
+      },
       true, ["sign", "verify"]
     ),
   ]);
 
   CC.keys.encPriv = encPair.privateKey;
-  CC.keys.encPub  = encPair.publicKey;
+  CC.keys.encPub = encPair.publicKey;
   CC.keys.sigPriv = sigPair.privateKey;
-  CC.keys.sigPub  = sigPair.publicKey;
+  CC.keys.sigPub = sigPair.publicKey;
 
   await exportAndSaveKeys(passphrase);
 
@@ -136,9 +140,9 @@ async function loadKeysFromStorage(passphrase) {
   ]);
 
   CC.keys.encPriv = encPriv;
-  CC.keys.encPub  = encPub;
+  CC.keys.encPub = encPub;
   CC.keys.sigPriv = sigPriv;
-  CC.keys.sigPub  = sigPub;
+  CC.keys.sigPub = sigPub;
   return true;
 }
 
@@ -165,18 +169,18 @@ async function deriveKey(passphrase, salt) {
 }
 
 async function encryptWithPassphrase(plainBytes, passphrase) {
-  const salt  = crypto.getRandomValues(new Uint8Array(16));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const key   = await deriveKey(passphrase, salt);
-  const ct    = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, plainBytes);
+  const key = await deriveKey(passphrase, salt);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, plainBytes);
   return { salt: buf2b64(salt), nonce: buf2b64(nonce), ct: buf2b64(ct) };
 }
 
 async function decryptWithPassphrase(blob, passphrase) {
-  const salt  = b64toBuf(blob.salt);
+  const salt = b64toBuf(blob.salt);
   const nonce = b64toBuf(blob.nonce);
-  const ct    = b64toBuf(blob.ct);
-  const key   = await deriveKey(passphrase, salt);
+  const ct = b64toBuf(blob.ct);
+  const key = await deriveKey(passphrase, salt);
   return crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, key, ct);
 }
 
@@ -237,7 +241,7 @@ async function decryptMessage(ciphertext_b64, nonce_b64, encryptedAesKey_b64) {
     b64toBuf(encryptedAesKey_b64)
   );
   const aesKey = await crypto.subtle.importKey(
-    "raw", rawAes, { name: "AES-GCM" }, false, ["decrypt"]
+    "raw", rawAes, { name: "AES-GCM" }, true, ["decrypt"]
   );
   const plainBuf = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: b64toBuf(nonce_b64) },
