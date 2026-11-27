@@ -2,6 +2,8 @@
 app/auth/routes.py – /api/auth/register and /api/auth/login
 """
 from datetime import timedelta
+import threading
+import time
 
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
@@ -10,12 +12,28 @@ from app.models.user import db, User
 from app.auth.service import hash_password, verify_password, log_event
 
 auth_bp = Blueprint("auth", __name__)
+_auth_attempts = {}
+_auth_attempts_lock = threading.Lock()
+
+
+def _auth_rate_limited(scope: str, limit: int, window_seconds: int = 60) -> bool:
+    now = time.monotonic()
+    key = f"{scope}:{request.remote_addr}"
+    with _auth_attempts_lock:
+        entries = _auth_attempts.setdefault(key, [])
+        entries[:] = [timestamp for timestamp in entries if now - timestamp < window_seconds]
+        if len(entries) >= limit:
+            return True
+        entries.append(now)
+    return False
 
 
 @auth_bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
+    if _auth_rate_limited(f"register:{username}", 10):
+        return jsonify(error="Too many registration attempts"), 429
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
 
@@ -44,6 +62,8 @@ def register():
 def login():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
+    if _auth_rate_limited(f"login:{username}", 5):
+        return jsonify(error="Too many login attempts"), 429
     password = data.get("password") or ""
 
     user = User.query.filter_by(username=username).first()

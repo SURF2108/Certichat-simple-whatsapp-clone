@@ -26,10 +26,6 @@
     }
     function logoutUser() {
       sessionStorage.clear();
-      localStorage.removeItem("cc_token");
-      localStorage.removeItem("cc_user_id");
-      localStorage.removeItem("cc_username");
-      localStorage.removeItem("cc_is_admin");
       window.location.href = "/login";
     }
     function showCertDetails() {

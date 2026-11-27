@@ -16,6 +16,7 @@ from app.models.user import Certificate
 
 class TestConfig(Config):
     TESTING = True
+    SECRET_KEY = "test-only-secret"
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     JWT_PRIVATE_KEY = ""  # Overridden in fixture
     JWT_PUBLIC_KEY  = ""

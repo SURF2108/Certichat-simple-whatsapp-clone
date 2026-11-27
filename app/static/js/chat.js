@@ -14,10 +14,10 @@
 
 // ── Session guard ────────────────────────────────────────────────────────────
 
-const TOKEN = sessionStorage.getItem("cc_token") || localStorage.getItem("cc_token");
-const MY_UID = parseInt(sessionStorage.getItem("cc_user_id") || localStorage.getItem("cc_user_id")) || 0;
-const MY_USERNAME = sessionStorage.getItem("cc_username") || localStorage.getItem("cc_username") || "User";
-const IS_ADMIN = (sessionStorage.getItem("cc_is_admin") || localStorage.getItem("cc_is_admin")) === "1";
+const TOKEN = sessionStorage.getItem("cc_token");
+const MY_UID = parseInt(sessionStorage.getItem("cc_user_id")) || 0;
+const MY_USERNAME = sessionStorage.getItem("cc_username") || "User";
+const IS_ADMIN = sessionStorage.getItem("cc_is_admin") === "1";
 const CERT_CACHE_TTL_MS = 5000;
 
 if (!TOKEN) {

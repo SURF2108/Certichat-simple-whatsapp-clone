@@ -3,9 +3,9 @@ import { apiRequest, clearSession, formatTime, getToken } from "./api.js";
 
 const CC = window.CC;
 const CCCerts = window.CCCerts;
-const MY_UID = Number(sessionStorage.getItem("cc_user_id") || localStorage.getItem("cc_user_id"));
-const MY_USERNAME = sessionStorage.getItem("cc_username") || localStorage.getItem("cc_username") || "User";
-const IS_ADMIN = (sessionStorage.getItem("cc_is_admin") || localStorage.getItem("cc_is_admin")) === "1";
+const MY_UID = Number(sessionStorage.getItem("cc_user_id"));
+const MY_USERNAME = sessionStorage.getItem("cc_username") || "User";
+const IS_ADMIN = sessionStorage.getItem("cc_is_admin") === "1";
 
 function Avatar({ username, id }) {
   return <div className="avatar" key={id}>{username?.charAt(0).toUpperCase() || "?"}</div>;

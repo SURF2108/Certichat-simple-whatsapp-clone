@@ -1,5 +1,5 @@
 export function getToken() {
-  return sessionStorage.getItem("cc_token") || localStorage.getItem("cc_token");
+  return sessionStorage.getItem("cc_token");
 }
 
 export function authHeaders(token = getToken()) {
@@ -43,15 +43,11 @@ export function saveSession(data) {
   };
   for (const [key, value] of Object.entries(values)) {
     sessionStorage.setItem(key, value);
-    localStorage.setItem(key, value);
   }
 }
 
 export function clearSession() {
   sessionStorage.clear();
-  for (const key of ["cc_token", "cc_user_id", "cc_username", "cc_is_admin"]) {
-    localStorage.removeItem(key);
-  }
 }
 
 export function formatTime(value, includeDate = false) {

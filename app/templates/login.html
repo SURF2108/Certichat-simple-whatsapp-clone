@@ -56,11 +56,6 @@
         sessionStorage.setItem("cc_username", data.username);
         sessionStorage.setItem("cc_is_admin", data.is_admin ? "1" : "0");
 
-        localStorage.setItem("cc_token", data.access_token);
-        localStorage.setItem("cc_user_id", data.user_id);
-        localStorage.setItem("cc_username", data.username);
-        localStorage.setItem("cc_is_admin", data.is_admin ? "1" : "0");
-
         window.location.href = "/chat";
       } catch (err) {
         errEl.textContent = err.message;

@@ -3,6 +3,26 @@ tests/test_messaging.py – Messaging API tests
 """
 import pytest
 import json
+import base64
+from datetime import datetime, timezone
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+
+
+def _sign_envelope(private_key, envelope):
+    signed_bytes = json.dumps(
+        envelope,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    signature = private_key.sign(
+        signed_bytes,
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
+    )
+    return base64.b64encode(signature).decode()
 
 
 def _register_login(client, username, email, password):
@@ -42,21 +62,28 @@ def test_create_conversation_idempotent(client):
 def test_send_encrypted_message(client, certificate_factory):
     token_a, uid_a = _register_login(client, "enc_a", "enca@test.com", "msgpass123")
     token_b, uid_b = _register_login(client, "enc_b", "encb@test.com", "msgpass123")
-    _, cert_id, _ = certificate_factory("enc_a", uid_a, "signing")
+    signing_key, cert_id, _ = certificate_factory("enc_a", uid_a, "signing")
 
     conv_res = client.post("/api/conversations",
                            json={"other_user_id": uid_b}, headers=_hdr(token_a))
     conv_id = conv_res.get_json()["conversation_id"]
 
-    msg_res = client.post(f"/api/conversations/{conv_id}/messages", json={
+    envelope = {
+        "sender_id": uid_a,
         "recipient_id": uid_b,
+        "conversation_id": conv_id,
         "ciphertext": "dGVzdGNpcGhlcnRleHQ=",   # base64 dummy
         "nonce": "dGVzdG5vbmNl",
         "encrypted_aes_key": "dGVzdGtleQ==",
-        "signature": "dGVzdHNpZ25hdHVyZQ==",
         "sender_certificate_id": cert_id,
-        "timestamp": "2026-01-01T12:00:00.000Z",
-    }, headers=_hdr(token_a))
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    msg_res = client.post(
+        f"/api/conversations/{conv_id}/messages",
+        json={**{key: value for key, value in envelope.items() if key != "sender_id"},
+              "signature": _sign_envelope(signing_key, envelope)},
+        headers=_hdr(token_a),
+    )
 
     assert msg_res.status_code == 201
     data = msg_res.get_json()
@@ -83,21 +110,28 @@ def test_unauthorized_conversation_access(client):
 def test_message_retrieval(client, certificate_factory):
     token_a, uid_a = _register_login(client, "retr_a", "retra@test.com", "msgpass123")
     token_b, uid_b = _register_login(client, "retr_b", "retrb@test.com", "msgpass123")
-    _, cert_id, _ = certificate_factory("retr_a", uid_a, "signing")
+    signing_key, cert_id, _ = certificate_factory("retr_a", uid_a, "signing")
 
     conv_res = client.post("/api/conversations",
                            json={"other_user_id": uid_b}, headers=_hdr(token_a))
     conv_id = conv_res.get_json()["conversation_id"]
 
-    client.post(f"/api/conversations/{conv_id}/messages", json={
+    envelope = {
+        "sender_id": uid_a,
         "recipient_id": uid_b,
+        "conversation_id": conv_id,
         "ciphertext": "Y2lwaGVydGV4dA==",
         "nonce": "bm9uY2U=",
         "encrypted_aes_key": "a2V5",
-        "signature": "c2ln",
         "sender_certificate_id": cert_id,
-        "timestamp": "2026-01-01T12:00:00.000Z",
-    }, headers=_hdr(token_a))
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    client.post(
+        f"/api/conversations/{conv_id}/messages",
+        json={**{key: value for key, value in envelope.items() if key != "sender_id"},
+              "signature": _sign_envelope(signing_key, envelope)},
+        headers=_hdr(token_a),
+    )
 
     get_res = client.get(f"/api/conversations/{conv_id}/messages", headers=_hdr(token_b))
     assert get_res.status_code == 200
@@ -152,7 +186,7 @@ def test_encrypted_message_round_trip_and_tamper_detection(
         "sender_id": uid_a,
         "recipient_id": uid_b,
         "conversation_id": conv["conversation_id"],
-        "timestamp": "2026-01-01T12:00:00.000Z",
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "ciphertext": base64.b64encode(ciphertext).decode(),
         "nonce": base64.b64encode(nonce).decode(),
         "encrypted_aes_key": base64.b64encode(wrapped_key).decode(),

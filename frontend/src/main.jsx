@@ -12,11 +12,6 @@ function loadClassicScript(src) {
 }
 
 async function start() {
-  for (const key of ["cc_token", "cc_user_id", "cc_username", "cc_is_admin"]) {
-    if (!sessionStorage.getItem(key) && localStorage.getItem(key)) {
-      sessionStorage.setItem(key, localStorage.getItem(key));
-    }
-  }
   await loadClassicScript("/static/js/socket.io.min.js");
   await loadClassicScript("/static/js/crypto.js");
   await loadClassicScript("/static/js/certificates.js");

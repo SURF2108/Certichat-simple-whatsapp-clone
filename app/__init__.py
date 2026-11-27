@@ -1,6 +1,8 @@
 """
 app/__init__.py – Flask application factory
 """
+import os
+
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_jwt_extended import JWTManager
@@ -8,12 +10,20 @@ from flask_socketio import SocketIO
 
 from app.config import Config
 
-socketio = SocketIO(cors_allowed_origins="*")
+socketio = SocketIO(
+    cors_allowed_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+)
 
 
 def create_app(config_class=Config) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_object(config_class)
+    if not app.config.get("TESTING") and not app.config.get("SECRET_KEY"):
+        raise RuntimeError("SECRET_KEY must be set to a non-empty deployment secret")
 
     # Extensions
     from app.models.user import db, User

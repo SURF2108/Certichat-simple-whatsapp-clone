@@ -23,7 +23,13 @@ def _bootstrap_keys() -> None:
     from cryptography.hazmat.primitives.asymmetric import rsa
     import datetime
 
-    Path("ca_private").mkdir(exist_ok=True)
+    ca_dir = Path("ca_private")
+    ca_dir.mkdir(exist_ok=True)
+    try:
+        ca_dir.chmod(0o700)
+    except PermissionError:
+        pass
+
 
     # --- JWT signing key pair ---
     if not Path(JWT_PRIVATE_KEY_PATH).exists():
@@ -89,6 +95,14 @@ def _bootstrap_keys() -> None:
             f.write(ca_cert.public_bytes(serialization.Encoding.PEM))
         print(f"[bootstrap] CA cert written to {CA_CERTIFICATE_PATH}")
 
+    for private_key_path in (JWT_PRIVATE_KEY_PATH, CA_PRIVATE_KEY_PATH):
+        path = Path(private_key_path)
+        if path.exists():
+            try:
+                path.chmod(0o600)
+            except PermissionError:
+                pass
+
 
 if __name__ == "__main__":
     _bootstrap_keys()
@@ -101,4 +115,10 @@ if __name__ == "__main__":
         migrate_schema()
     port = int(os.getenv("PORT", 5000))
     print(f"[run] Starting CertiChat on http://127.0.0.1:{port}")
-    socketio.run(app, host="0.0.0.0", port=port, debug=True, allow_unsafe_werkzeug=True)
+    socketio.run(
+        app,
+        host="127.0.0.1",
+        port=port,
+        debug=os.getenv("FLASK_DEBUG", "0") == "1",
+        allow_unsafe_werkzeug=False,
+    )

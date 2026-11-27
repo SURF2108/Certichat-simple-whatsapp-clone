@@ -16,7 +16,7 @@ def _read_key(path: str) -> str:
 
 
 class Config:
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-change-me")
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "")
 
     # SQLAlchemy
     SQLALCHEMY_DATABASE_URI: str = os.getenv(

@@ -1,9 +1,16 @@
 """
 app/messaging/routes.py – conversation and message REST API
 """
+import base64
+import json
+from datetime import datetime, timedelta
+
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from datetime import datetime
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.exceptions import InvalidSignature
 
 from app.models.user import (
     db, User, Conversation, ConversationMember, Message, Certificate, AuditEvent
@@ -178,6 +185,44 @@ def send_message(conv_id: int):
     )
     if not cert_validation["valid"]:
         return jsonify(error=f"Invalid signing certificate: {cert_validation['reason']}"), 400
+
+    try:
+        envelope_timestamp_dt = datetime.fromisoformat(
+            envelope_timestamp.replace("Z", "+00:00")
+        )
+        now = datetime.now(envelope_timestamp_dt.tzinfo)
+        if abs((now - envelope_timestamp_dt).total_seconds()) > 300:
+            return jsonify(error="Message timestamp is outside the allowed 5-minute window"), 400
+
+        signature_bytes = base64.b64decode(data["signature"], validate=True)
+        envelope = {
+            "sender_id": uid,
+            "recipient_id": recipient_id,
+            "conversation_id": conv_id,
+            "timestamp": envelope_timestamp,
+            "ciphertext": data["ciphertext"],
+            "nonce": data["nonce"],
+            "encrypted_aes_key": data["encrypted_aes_key"],
+            "sender_certificate_id": sender_cert_id,
+        }
+        signed_bytes = json.dumps(
+            envelope,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
+        parsed_cert = x509.load_pem_x509_certificate(cert.certificate_pem.encode())
+        parsed_cert.public_key().verify(
+            signature_bytes,
+            signed_bytes,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=32,
+            ),
+            hashes.SHA256(),
+        )
+    except (InvalidSignature, ValueError, TypeError):
+        return jsonify(error="Invalid message signature"), 400
 
     msg = Message(
         conversation_id=conv_id,
